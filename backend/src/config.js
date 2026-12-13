@@ -44,13 +44,33 @@ function parseCorsOrigin(raw) {
   };
 }
 
+function resolveMqttUrl() {
+  const raw = String(process.env.MQTT_URL || '').trim();
+  const fallback = 'mqtt://broker.emqx.io:1883';
+  // Ignore empty / placeholder HiveMQ templates left on Render
+  if (!raw) return fallback;
+  if (/xxxx|your[_-]?host|example\.com|changeme/i.test(raw)) {
+    console.warn('[MQTT] Ignoring placeholder MQTT_URL=%s — using %s', raw, fallback);
+    return fallback;
+  }
+  return raw;
+}
+
 const config = {
   port: Number(process.env.PORT || 4000),
   corsOrigin: parseCorsOrigin(process.env.CORS_ORIGIN),
-  // Default = same public broker as ESP32 (anonymous)
-  mqttUrl: process.env.MQTT_URL || 'mqtt://broker.emqx.io:1883',
-  mqttUsername: process.env.MQTT_USERNAME || '',
-  mqttPassword: process.env.MQTT_PASSWORD || '',
+  // Must match ESP32 public EMQX broker
+  mqttUrl: resolveMqttUrl(),
+  mqttUsername: /xxxx|your[_-]?host|example\.com|changeme/i.test(
+    String(process.env.MQTT_URL || '')
+  )
+    ? ''
+    : process.env.MQTT_USERNAME || '',
+  mqttPassword: /xxxx|your[_-]?host|example\.com|changeme/i.test(
+    String(process.env.MQTT_URL || '')
+  )
+    ? ''
+    : process.env.MQTT_PASSWORD || '',
   mqttClientId:
     process.env.MQTT_CLIENT_ID ||
     `lpg-backend-${Math.random().toString(16).slice(2, 8)}`,
