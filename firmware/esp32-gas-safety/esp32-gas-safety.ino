@@ -679,9 +679,14 @@ void applyActuators() {
   prevCritical = critical;
 }
 
+// Reset OK when fire is out and readings are below ALARM (warn band is OK).
+// Stricter environmentIsSafe() is still used for auto-clear.
 bool sensorsAreSafeForReset() {
   if (inWarmup()) return false;
-  return environmentIsSafe();
+  if (flameActive) return false;
+  if (mq2Raw >= MQ2_ALARM_THRESHOLD) return false;
+  if (mq6Raw >= MQ6_ALARM_THRESHOLD) return false;
+  return true;
 }
 
 void handleLocalResetButton() {
@@ -692,15 +697,8 @@ void handleLocalResetButton() {
       resetBtnPressStart = millis();
     } else if (millis() - resetBtnPressStart > 2000UL) {
       if (emergencyLatched && sensorsAreSafeForReset()) {
-        emergencyLatched = false;
-        gasLeakActive = false;
-        condition = COND_NORMAL;
-        buzzerStop();
-        prevCritical = false;
-        digitalWrite(PIN_LED_RED, LOW);
+        clearEmergencyToNormal("local SAFETY_RESET");
         Serial.println(F("Local SAFETY RESET accepted."));
-        publishAlarm("RESET", "INFO", "Local safety reset after inspection");
-        publishTelemetry(true);
       } else {
         Serial.println(F("Local SAFETY RESET rejected — conditions not safe."));
       }
