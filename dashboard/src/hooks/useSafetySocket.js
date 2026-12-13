@@ -126,9 +126,18 @@ export function useSafetySocket(token = '') {
       return undefined;
     }
 
+    // Guard: never attach Socket.IO to a dead local backend by mistake
+    if (/localhost|127\.0\.0\.1/i.test(SOCKET_URL) &&
+        String(import.meta.env.VITE_USE_LOCAL_API || '').toLowerCase() !== 'true') {
+      console.warn('[LPG] Refusing localhost socket — using cloud API');
+    }
+    console.info('[LPG] API', API_URL, '| Socket', SOCKET_URL);
+
     const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       reconnection: true,
+      reconnectionAttempts: 12,
+      timeout: 20000,
       auth: { token },
     });
     socketRef.current = socket;
