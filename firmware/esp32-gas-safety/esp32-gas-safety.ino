@@ -91,6 +91,8 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 // If your arm is reversed, swap these two numbers.
 #define SERVO_ANGLE_CLOSED 0
 #define SERVO_ANGLE_OPEN 180
+#define SERVO_US_CLOSED 500
+#define SERVO_US_OPEN 2400
 
 // AUTO: servo OPEN while safe → CLOSED on detect → OPEN again when clear
 // MANUAL: servo moves ONLY from dashboard Open/Close (no auto move)
@@ -177,6 +179,8 @@ void handleLocalResetButton();
 void publishTelemetry(bool force);
 void publishAlarm(const char* type, const char* severity, const char* message);
 void publishDeviceHeartbeat();
+void ensureServoAttached();
+void writeServoAngle(int angle);
 void setDemoServo(ServoPosition pos);
 void forceServoClosed(const char* reason);
 void closeServoOnDetect(const char* reason);
@@ -285,8 +289,8 @@ void loop() {
 void setupPins() {
   pinMode(PIN_MQ2, INPUT);
   pinMode(PIN_MQ6, INPUT);
-  // External flame DO modules usually have their own pull — use floating INPUT
-  pinMode(PIN_FLAME, INPUT);
+  // Keep weak pull-up so a disconnected DO does not float and fake "fire"
+  pinMode(PIN_FLAME, INPUT_PULLUP);
   pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_LED_GREEN, OUTPUT);
   pinMode(PIN_LED_RED, OUTPUT);
@@ -384,6 +388,9 @@ void buzzerBitBangBurst(uint16_t hz, unsigned long ms) {
     ledcAttach(PIN_BUZZER, buzzerToneHz, BUZZER_LEDC_RES);
     ledcWrite(PIN_BUZZER, 0);
   }
+  // Buzzer LEDC detach can kill servo PWM — reclaim GPIO18
+  ensureServoAttached();
+  writeServoAngle(servoPosition == SERVO_OPEN ? SERVO_ANGLE_OPEN : SERVO_ANGLE_CLOSED);
 }
 
 void buzzerToneAt(uint16_t hz) {
@@ -420,23 +427,46 @@ void buzzerStartAlarm() {
   Serial.println(buzzerToneHz);
 }
 
-void setupServoSafeClosed() {
+void ensureServoAttached() {
+  // Re-claim GPIO18 after buzzer LEDC ops (Core 3.x can steal PWM resources)
+  if (demoServo.attached()) {
+    demoServo.detach();
+    delay(5);
+  }
   ESP32PWM::allocateTimer(0);
   ESP32PWM::allocateTimer(1);
+  ESP32PWM::allocateTimer(2);
   demoServo.setPeriodHertz(50);
+  demoServo.attach(PIN_SERVO, SERVO_US_CLOSED, SERVO_US_OPEN);
+}
+
+void writeServoAngle(int angle) {
   if (!demoServo.attached()) {
-    demoServo.attach(PIN_SERVO, 500, 2400);
+    ensureServoAttached();
   }
+  if (angle <= SERVO_ANGLE_CLOSED) {
+    demoServo.writeMicroseconds(SERVO_US_CLOSED);
+    demoServo.write(SERVO_ANGLE_CLOSED);
+  } else if (angle >= SERVO_ANGLE_OPEN) {
+    demoServo.writeMicroseconds(SERVO_US_OPEN);
+    demoServo.write(SERVO_ANGLE_OPEN);
+  } else {
+    demoServo.write(angle);
+  }
+}
+
+void setupServoSafeClosed() {
+  ensureServoAttached();
   forceServoClosed("boot safe default");
 }
 
 void setDemoServo(ServoPosition pos) {
-  if (!demoServo.attached()) {
-    demoServo.attach(PIN_SERVO, 500, 2400);
-  }
+  ensureServoAttached();
   servoPosition = pos;
   int angle = (pos == SERVO_OPEN) ? SERVO_ANGLE_OPEN : SERVO_ANGLE_CLOSED;
-  demoServo.write(angle);
+  writeServoAngle(angle);
+  delay(50);
+  writeServoAngle(angle);
   Serial.print(F("SERVO -> "));
   Serial.print(servoToString(pos));
   Serial.print(F(" (angle "));
@@ -445,26 +475,28 @@ void setDemoServo(ServoPosition pos) {
 }
 
 void forceServoClosed(const char* reason) {
-  if (!demoServo.attached()) {
-    demoServo.attach(PIN_SERVO, 500, 2400);
-  }
+  ensureServoAttached();
   servoPosition = SERVO_CLOSED;
-  // Strong writes so the demo arm clearly reaches CLOSED
-  demoServo.write(SERVO_ANGLE_CLOSED);
-  delay(40);
-  demoServo.write(SERVO_ANGLE_CLOSED);
-  delay(40);
-  demoServo.write(SERVO_ANGLE_CLOSED);
+  writeServoAngle(SERVO_ANGLE_CLOSED);
+  delay(60);
+  writeServoAngle(SERVO_ANGLE_CLOSED);
+  delay(60);
+  writeServoAngle(SERVO_ANGLE_CLOSED);
   Serial.print(F("SERVO FORCED CLOSED — "));
   Serial.println(reason);
 }
 
 void openServoIfAutoSafe(const char* reason) {
   if (operatingMode != MODE_AUTOMATIC) return;
-  if (emergencyLatched || flameActive || flameRaw) return;
+  // Use confirmed flame only — raw pin noise must not block OPEN
+  if (emergencyLatched || flameActive) return;
   if (condition == COND_FIRE || condition == COND_GAS_LEAK || condition == COND_WARNING) return;
   if (inWarmup()) return;
-  if (servoPosition == SERVO_OPEN) return;
+  if (servoPosition == SERVO_OPEN) {
+    // Refresh pulse so arm stays open under load
+    writeServoAngle(SERVO_ANGLE_OPEN);
+    return;
+  }
   setDemoServo(SERVO_OPEN);
   Serial.print(F("AUTO OPEN (safe) — "));
   Serial.println(reason);
@@ -475,30 +507,27 @@ void closeServoOnDetect(const char* reason) {
   if (operatingMode != MODE_AUTOMATIC) return;
   if (servoPosition != SERVO_CLOSED) {
     forceServoClosed(reason);
-  } else if (demoServo.attached()) {
-    demoServo.write(SERVO_ANGLE_CLOSED);
+  } else {
+    writeServoAngle(SERVO_ANGLE_CLOSED);
   }
 }
 
 void actuatorSelfTest() {
-  Serial.println(F("Self-test: buzzer PWM then bit-bang fallback..."));
+  Serial.println(F("Self-test: buzzer..."));
   digitalWrite(PIN_LED_RED, HIGH);
   buzzerToneAt((uint16_t)buzzerToneHz);
-  delay(400);
-  buzzerToneAt((uint16_t)buzzerToneHiHz);
-  delay(400);
+  delay(300);
   buzzerToneAt(0);
-  // If PWM was silent, bit-bang still drives many active/passive modules
-  buzzerBitBangBurst((uint16_t)buzzerToneHz, 350);
-  buzzerBitBangBurst((uint16_t)buzzerToneHiHz, 350);
   digitalWrite(PIN_LED_RED, LOW);
 
-  Serial.println(F("Self-test: servo OPEN then CLOSED..."));
+  Serial.println(F("Self-test: servo CLOSED → OPEN → CLOSED"));
+  ensureServoAttached();
+  writeServoAngle(SERVO_ANGLE_CLOSED);
+  delay(500);
   setDemoServo(SERVO_OPEN);
-  delay(700);
+  delay(900);
   forceServoClosed("self-test done");
-  Serial.println(F("If you heard tone + saw servo move, wiring is OK."));
-  Serial.println(F("If silent: GPIO19 SIG, common GND, buzzer VCC powered."));
+  Serial.println(F("Watch horn: must move OPEN then CLOSED. Signal=GPIO18, VCC=5V, common GND."));
 }
 
 void buildMqttClientId() {
@@ -827,7 +856,8 @@ void applyActuators() {
   // SERVO : OPEN only when fully safe; CLOSED on fire / gas / warn
   bool critical =
       emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK || flameActive;
-  bool hazard = critical || condition == COND_WARNING || flameRaw;
+  // Do not use flameRaw here — floating/noise kept servo stuck CLOSED
+  bool hazard = critical || condition == COND_WARNING;
 
   digitalWrite(PIN_LED_GREEN, WiFi.status() == WL_CONNECTED ? HIGH : LOW);
   digitalWrite(PIN_LED_RED, critical ? HIGH : LOW);
@@ -859,10 +889,7 @@ void applyActuators() {
       unsigned long phase = elapsed % 400UL;
       uint16_t hz = phase < 200UL ? (uint16_t)buzzerToneHz : (uint16_t)buzzerToneHiHz;
       buzzerToneAt(hz);
-      // Extra short bit-bang every ~1s so active buzzers still scream if PWM is quiet
-      if ((elapsed % 1000UL) < 40UL) {
-        buzzerBitBangBurst(hz, 35);
-      }
+      // Avoid frequent bit-bang — it steals LEDC from the servo on ESP32 Core 3.x
     }
   }
 
@@ -955,6 +982,7 @@ void processCommand(const String& json) {
     buzzerToneAt(0);
     buzzerBitBangBurst((uint16_t)buzzerToneHz, 400);
     digitalWrite(PIN_LED_RED, LOW);
+    ensureServoAttached();
     publishAlarm("BUZZER_TEST", "INFO", "Buzzer test finished — listen for tone");
     publishTelemetry(true);
     return;
@@ -1011,12 +1039,14 @@ void processCommand(const String& json) {
     }
 
     if (act == "SERVO_CLOSE") {
+      ensureServoAttached();
       forceServoClosed("manual CLOSE");
       publishTelemetry(true);
       return;
     }
 
     // Manual mode: operator fully controls Open (demo servo only)
+    ensureServoAttached();
     setDemoServo(SERVO_OPEN);
     Serial.println(F("SERVO_OPEN (manual)"));
     publishTelemetry(true);
