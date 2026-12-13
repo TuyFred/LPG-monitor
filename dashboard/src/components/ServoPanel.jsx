@@ -80,26 +80,18 @@ export default function ServoPanel({ state, sendCommand }) {
         </div>
       </div>
 
-      <div className={`cc-actions ${isAuto ? 'cc-actions-locked' : ''}`}>
+      <div className="cc-actions">
         <button
           type="button"
           className="btn primary btn-sm"
-          disabled={!canOpen}
-          onClick={() => {
-            if (!canOpen) return;
-            sendCommand('SERVO_OPEN');
-          }}
+          onClick={() => sendCommand('SERVO_OPEN')}
         >
           Open
         </button>
         <button
           type="button"
           className="btn btn-sm"
-          disabled={!canClose}
-          onClick={() => {
-            if (!canClose) return;
-            sendCommand('SERVO_CLOSE');
-          }}
+          onClick={() => sendCommand('SERVO_CLOSE')}
         >
           Close
         </button>
