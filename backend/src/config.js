@@ -1,13 +1,44 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
-function parseCorsOrigin(raw) {
-  const value = (raw || 'http://localhost:5173').trim();
-  if (value === '*') return true;
-  if (value.includes(',')) {
-    return value.split(',').map((s) => s.trim()).filter(Boolean);
+function originMatches(pattern, origin) {
+  if (!origin) return true;
+  if (pattern === '*') return true;
+  if (pattern === origin) return true;
+  // https://*.vercel.app → any Vercel preview/production host
+  if (pattern.includes('*')) {
+    try {
+      const u = new URL(origin);
+      const m = pattern.match(/^(https?):\/\/(\*\.)?(.+)$/i);
+      if (!m) return false;
+      if (u.protocol !== `${m[1].toLowerCase()}:`) return false;
+      const host = u.hostname.toLowerCase();
+      const rest = m[3].toLowerCase().replace(/\/$/, '');
+      if (m[2]) return host === rest || host.endsWith(`.${rest}`);
+      return host === rest;
+    } catch {
+      return false;
+    }
   }
-  return value;
+  return false;
+}
+
+/**
+ * CORS for local Vite + Vercel dashboard → live Node.js API.
+ * Examples: * | http://localhost:5173,https://*.vercel.app
+ */
+function parseCorsOrigin(raw) {
+  const value = (raw || 'http://localhost:5173,https://*.vercel.app').trim();
+  if (value === '*') return true;
+
+  const list = value.split(',').map((s) => s.trim()).filter(Boolean);
+  if (list.length === 1 && !list[0].includes('*')) return list[0];
+
+  return (origin, callback) => {
+    if (!origin) return callback(null, true);
+    const ok = list.some((entry) => originMatches(entry, origin));
+    callback(null, ok ? origin : false);
+  };
 }
 
 const config = {

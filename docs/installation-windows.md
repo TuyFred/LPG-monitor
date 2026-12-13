@@ -102,7 +102,15 @@ cd C:\Users\USER\lpg-detection
 .\scripts\start-local.ps1
 ```
 
-This installs dependencies and opens backend (Node.js + Node-RED) + dashboard. No Render/cloud needed. Data is saved in `backend\data\safety.json`.
+This installs dependencies and opens backend (Node.js + Node-RED) + dashboard. Data is saved in `backend\data\safety.json`.
+
+## Stage 8 — Vercel dashboard + live data (optional)
+
+Vercel serves the UI only. Keep Node.js running for live MQTT/Socket.IO.
+
+1. Deploy the GitHub repo on Vercel (see [hosting.md](hosting.md)).
+2. Expose backend: `.\scripts\expose-backend.ps1` (install `cloudflared` first).
+3. On the Vercel login page, paste the tunnel HTTPS URL as **Live backend URL**.
 
 ## Environment configuration summary
 

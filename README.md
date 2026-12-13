@@ -1,48 +1,31 @@
 # LPG Monitor
 
-Local IoT gas leakage / fire prevention system: **ESP32 + MQTT + Node.js + Node-RED + React**.
+IoT gas leakage / fire prevention: **ESP32 + MQTT + Node.js + Node-RED + React**.
 
 > Demo servo only — never a live LPG regulator. MQ values are relative ADC indicators.
 
-## What runs on your PC
+## Architecture
 
-| Piece | Role |
-|-------|------|
-| Node.js backend | Live API, Socket.IO, MQTT, saves data |
-| Node-RED | Flows editor at `/red` |
-| React dashboard | Live UI |
-| ESP32 | Local safety + sensors |
+| Piece | Where | Role |
+|-------|--------|------|
+| Node.js + Node-RED | Your PC | Live API, Socket.IO, MQTT, **saves data** |
+| React dashboard | Local **or Vercel** | Live UI |
+| ESP32 | Device | Local safety + sensors |
 
-**No Render / cloud host required** for normal use.
+Vercel hosts the **UI only**. Live data needs Node.js reachable from the browser (local, or via Cloudflare Tunnel).
 
-## Login (saved in code)
+## Login (in code)
 
 `backend/src/authCredentials.js`
 
 - Email: `lpg@system.com`
 - Password: `Password123@!`
 
-## Quick start (Windows)
+## Quick start (local)
 
 ```powershell
 cd C:\Users\USER\lpg-detection
 .\scripts\start-local.ps1
-```
-
-Or:
-
-```powershell
-# Terminal 1
-cd backend
-copy .env.example .env
-npm install
-npm run dev
-
-# Terminal 2
-cd dashboard
-copy .env.example .env
-npm install --script-shell "C:\Windows\System32\cmd.exe"
-npm run dev
 ```
 
 | Open | URL |
@@ -51,9 +34,17 @@ npm run dev
 | Node-RED | http://localhost:4000/red |
 | Health | http://localhost:4000/api/health |
 
-## Data saved locally
+History → `backend/data/safety.json`
 
-All history → `backend/data/safety.json` (+ `.bak` backup)
+## Deploy UI on Vercel + live data
+
+1. Import `TuyFred/LPG-monitor` on Vercel (root `vercel.json` builds `dashboard`).
+2. Keep backend running: `cd backend; npm run dev`
+3. Expose it: `.\scripts\expose-backend.ps1` (needs `cloudflared` or `ngrok`)
+4. On the Vercel login page, paste the tunnel **https://** URL as **Live backend URL**
+5. Sign in — charts update live; data still saves on your PC
+
+Full steps: [`docs/hosting.md`](docs/hosting.md)
 
 ## ESP32
 
@@ -61,4 +52,4 @@ Open folder `firmware/esp32-gas-safety/` in Arduino IDE (includes `config.h`). E
 
 ## Docs
 
-See `docs/` for wiring, MQTT, install, testing, and local hosting.
+See `docs/` for wiring, MQTT, install, testing, and hosting.
