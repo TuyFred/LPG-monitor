@@ -74,7 +74,7 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 #define MQ6_WARN_THRESHOLD 1400
 #define MQ6_ALARM_THRESHOLD 2200
 
-#define SENSOR_WARMUP_MS 30000UL
+#define SENSOR_WARMUP_MS 10000UL
 #define SAMPLE_INTERVAL_MS 400UL
 #define PUBLISH_INTERVAL_MS 2000UL   // live dashboard refresh every 2 seconds
 #define HEARTBEAT_MS 10000UL
@@ -900,7 +900,7 @@ void publishDeviceHeartbeat() {
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeSec"] = (millis() - bootMs) / 1000UL;
   doc["warmup"] = inWarmup();
-  doc["firmware"] = "1.4.0-live2s-clear";
+  doc["firmware"] = "1.4.1-warmup10";
   doc["ts"] = millis() / 1000UL;
   publishJson(TOPIC_DEVICE, doc, true);
 }
