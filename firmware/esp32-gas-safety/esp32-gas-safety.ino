@@ -57,7 +57,15 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 // Flame D0: 1 = LOW means flame (common). Set 0 if your module is inverted.
 #define FLAME_ACTIVE_LOW 1
 // Require N samples before latching flame (stops false red from noise/wiring)
-#define FLAME_CONFIRM_SAMPLES 4
+#define FLAME_CONFIRM_SAMPLES 3
+
+// Buzzer module:
+//  - Active buzzer (beeps on HIGH): BUZZER_PASSIVE 0, BUZZER_ACTIVE_HIGH 1
+//  - Active buzzer (beeps on LOW):  BUZZER_PASSIVE 0, BUZZER_ACTIVE_HIGH 0
+//  - Passive buzzer (needs tone):    BUZZER_PASSIVE 1
+#define BUZZER_PASSIVE 0
+#define BUZZER_ACTIVE_HIGH 1
+#define BUZZER_TONE_HZ 2700
 
 #define MQ2_WARN_THRESHOLD 1800
 #define MQ2_ALARM_THRESHOLD 2500
@@ -71,8 +79,10 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 #define BUZZER_DURATION_MS 5000UL
 #define MQTT_RETRY_MS 8000UL
 
+// Wide angles so the demo knob clearly moves CLOSED ↔ OPEN
+// If your arm is reversed, swap these two numbers.
 #define SERVO_ANGLE_CLOSED 0
-#define SERVO_ANGLE_OPEN 90
+#define SERVO_ANGLE_OPEN 180
 
 enum OperatingMode { MODE_AUTOMATIC = 0, MODE_MANUAL = 1 };
 enum SafetyCondition {
@@ -136,6 +146,11 @@ void publishTelemetry(bool force);
 void publishAlarm(const char* type, const char* severity, const char* message);
 void publishDeviceHeartbeat();
 void setDemoServo(ServoPosition pos);
+void forceServoClosed(const char* reason);
+void buzzerWrite(bool on);
+void buzzerStartAlarm();
+void buzzerStop();
+void actuatorSelfTest();
 void processCommand(const String& json);
 bool sensorsAreSafeForReset();
 bool inWarmup();
@@ -149,14 +164,16 @@ void setup() {
   Serial.println();
   Serial.println(F("=== Smart Gas Safety Demo (ESP32) ==="));
   Serial.println(F("DEMO SERVO ONLY — never control a live LPG regulator."));
+  Serial.println(F("On alarm: RED on + BUZZER 5s beeps + SERVO forced CLOSED"));
 
   bootMs = millis();
   setupPins();
   setupServoSafeClosed();
+  actuatorSelfTest();
 
   digitalWrite(PIN_LED_GREEN, LOW);
   digitalWrite(PIN_LED_RED, LOW);
-  digitalWrite(PIN_BUZZER, LOW);
+  buzzerStop();
 
   setupWiFi();
   setupMqtt();
@@ -226,24 +243,93 @@ void setupPins() {
   pinMode(PIN_LED_RED, OUTPUT);
   pinMode(PIN_RESET_BTN, INPUT_PULLUP);
 
-  digitalWrite(PIN_BUZZER, LOW);
+  buzzerStop();
   digitalWrite(PIN_LED_GREEN, LOW);
   digitalWrite(PIN_LED_RED, LOW);
+}
+
+void buzzerWrite(bool on) {
+#if BUZZER_PASSIVE
+  if (on) {
+    tone(PIN_BUZZER, BUZZER_TONE_HZ);
+  } else {
+    noTone(PIN_BUZZER);
+    digitalWrite(PIN_BUZZER, LOW);
+  }
+#else
+  // Active buzzer: drive pin level (HIGH or LOW depending on module)
+  bool level = BUZZER_ACTIVE_HIGH ? on : !on;
+  digitalWrite(PIN_BUZZER, level ? HIGH : LOW);
+#endif
+}
+
+void buzzerStop() {
+  buzzerActive = false;
+  buzzerWrite(false);
+}
+
+void buzzerStartAlarm() {
+  buzzerStartMs = millis();
+  buzzerActive = true;
+  buzzerWrite(true);
+  Serial.println(F("BUZZER ON (alarm 5s beeps)"));
 }
 
 void setupServoSafeClosed() {
   ESP32PWM::allocateTimer(0);
   ESP32PWM::allocateTimer(1);
   demoServo.setPeriodHertz(50);
-  demoServo.attach(PIN_SERVO, 500, 2400);
-  setDemoServo(SERVO_CLOSED);
-  Serial.println(F("Demo servo forced to CLOSED (safe default)."));
+  if (!demoServo.attached()) {
+    demoServo.attach(PIN_SERVO, 500, 2400);
+  }
+  forceServoClosed("boot safe default");
 }
 
 void setDemoServo(ServoPosition pos) {
+  if (!demoServo.attached()) {
+    demoServo.attach(PIN_SERVO, 500, 2400);
+  }
   servoPosition = pos;
   int angle = (pos == SERVO_OPEN) ? SERVO_ANGLE_OPEN : SERVO_ANGLE_CLOSED;
   demoServo.write(angle);
+  Serial.print(F("SERVO -> "));
+  Serial.print(servoToString(pos));
+  Serial.print(F(" (angle "));
+  Serial.print(angle);
+  Serial.println(F(")"));
+}
+
+void forceServoClosed(const char* reason) {
+  if (!demoServo.attached()) {
+    demoServo.attach(PIN_SERVO, 500, 2400);
+  }
+  servoPosition = SERVO_CLOSED;
+  // Write twice so the horn clearly reaches CLOSED under load
+  demoServo.write(SERVO_ANGLE_CLOSED);
+  delay(30);
+  demoServo.write(SERVO_ANGLE_CLOSED);
+  Serial.print(F("SERVO FORCED CLOSED — "));
+  Serial.println(reason);
+}
+
+void actuatorSelfTest() {
+  Serial.println(F("Self-test: buzzer beep..."));
+  digitalWrite(PIN_LED_RED, HIGH);
+  buzzerWrite(true);
+  delay(200);
+  buzzerWrite(false);
+  delay(120);
+  buzzerWrite(true);
+  delay(200);
+  buzzerWrite(false);
+  digitalWrite(PIN_LED_RED, LOW);
+
+  Serial.println(F("Self-test: servo OPEN then CLOSED..."));
+  setDemoServo(SERVO_OPEN);
+  delay(700);
+  forceServoClosed("self-test done");
+  Serial.println(F("If you heard beeps + saw servo move, wiring is OK."));
+  Serial.println(F("If silent: set BUZZER_ACTIVE_HIGH 0  OR  BUZZER_PASSIVE 1"));
 }
 
 void buildMqttClientId() {
@@ -422,7 +508,7 @@ void evaluateSafety() {
       emergencyLatched = true;
       gasLeakActive = false;
       warningActive = false;
-      setDemoServo(SERVO_CLOSED);
+      forceServoClosed("FIRE during warm-up");
       publishAlarm("FIRE", "CRITICAL", "Flame detected during warm-up");
     }
     return;
@@ -431,7 +517,7 @@ void evaluateSafety() {
   if (sensorFault) {
     condition = COND_SENSOR_FAULT;
     warningActive = true;
-    setDemoServo(SERVO_CLOSED);
+    forceServoClosed("sensor fault precaution");
     return;
   }
 
@@ -446,7 +532,7 @@ void evaluateSafety() {
     emergencyLatched = true;
     gasLeakActive = gasAlarm;
     warningActive = false;
-    setDemoServo(SERVO_CLOSED);
+    forceServoClosed("FIRE detected");
     return;
   }
 
@@ -459,12 +545,15 @@ void evaluateSafety() {
     emergencyLatched = true;
     gasLeakActive = true;
     warningActive = false;
-    setDemoServo(SERVO_CLOSED);
+    forceServoClosed("GAS_LEAK threshold");
     return;
   }
 
   if (emergencyLatched) {
-    setDemoServo(SERVO_CLOSED);
+    // Stay closed forever until SAFETY_RESET — never auto-reopen
+    if (servoPosition != SERVO_CLOSED) {
+      forceServoClosed("emergency still latched");
+    }
     if (condition != COND_FIRE && condition != COND_GAS_LEAK) {
       condition = COND_GAS_LEAK;
     }
@@ -477,7 +566,7 @@ void evaluateSafety() {
     warningActive = true;
     gasLeakActive = false;
     if (operatingMode == MODE_AUTOMATIC) {
-      setDemoServo(SERVO_CLOSED);
+      forceServoClosed("WARNING in AUTOMATIC");
     }
     return;
   }
@@ -486,41 +575,45 @@ void evaluateSafety() {
   warningActive = false;
   gasLeakActive = false;
 
-  if (operatingMode == MODE_AUTOMATIC) {
-    setDemoServo(SERVO_CLOSED);
+  if (operatingMode == MODE_AUTOMATIC && servoPosition != SERVO_CLOSED) {
+    forceServoClosed("AUTOMATIC idle safe");
   }
 }
 
 void applyActuators() {
-  // --- LED / buzzer roles (each has one job) ---
   // GREEN : Wi‑Fi connected
-  // RED   : critical only (FIRE / GAS_LEAK / emergency latch) — not warning/warmup
-  // BLUE  : power (wired to 3.3V/GND, not driven here)
-  // BUZZER: 5 seconds when a critical alarm *starts*
+  // RED   : critical (FIRE / GAS_LEAK / latch)
+  // BUZZER: loud 5s beep pattern when critical *starts*
+  // SERVO : already forced CLOSED in evaluateSafety on alarm
   bool critical =
       emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK;
 
   digitalWrite(PIN_LED_GREEN, WiFi.status() == WL_CONNECTED ? HIGH : LOW);
   digitalWrite(PIN_LED_RED, critical ? HIGH : LOW);
 
+  // Rising edge → start buzzer + reinforce servo CLOSED
   if (critical && !prevCritical) {
-    buzzerStartMs = millis();
-    buzzerActive = true;
-    digitalWrite(PIN_BUZZER, HIGH);
+    forceServoClosed("critical alarm started");
+    buzzerStartAlarm();
   }
 
   if (!critical) {
-    buzzerActive = false;
-    digitalWrite(PIN_BUZZER, LOW);
+    if (buzzerActive) buzzerStop();
   } else if (buzzerActive) {
-    if (millis() - buzzerStartMs >= BUZZER_DURATION_MS) {
-      buzzerActive = false;
-      digitalWrite(PIN_BUZZER, LOW);
+    unsigned long elapsed = millis() - buzzerStartMs;
+    if (elapsed >= BUZZER_DURATION_MS) {
+      buzzerStop();
+      Serial.println(F("BUZZER OFF (5s done) — RED stays on until reset"));
     } else {
-      digitalWrite(PIN_BUZZER, HIGH);
+      // Clear beep-beep pattern (works for active buzzers)
+      unsigned long phase = elapsed % 500UL;
+      buzzerWrite(phase < 280UL);
     }
-  } else {
-    digitalWrite(PIN_BUZZER, LOW);
+  }
+
+  // Keep holding CLOSED while critical (in case of brown-out / load)
+  if (critical && servoPosition != SERVO_CLOSED) {
+    forceServoClosed("hold closed while critical");
   }
 
   prevCritical = critical;
@@ -545,9 +638,8 @@ void handleLocalResetButton() {
         emergencyLatched = false;
         gasLeakActive = false;
         condition = COND_NORMAL;
-        buzzerActive = false;
+        buzzerStop();
         prevCritical = false;
-        digitalWrite(PIN_BUZZER, LOW);
         digitalWrite(PIN_LED_RED, LOW);
         Serial.println(F("Local SAFETY RESET accepted."));
         publishAlarm("RESET", "INFO", "Local safety reset after inspection");
@@ -598,9 +690,8 @@ void processCommand(const String& json) {
       emergencyLatched = false;
       gasLeakActive = false;
       condition = COND_NORMAL;
-      buzzerActive = false;
+      buzzerStop();
       prevCritical = false;
-      digitalWrite(PIN_BUZZER, LOW);
       digitalWrite(PIN_LED_RED, LOW);
       publishAlarm("RESET", "INFO", "Remote safety reset after inspection");
       publishTelemetry(true);
@@ -620,7 +711,7 @@ void processCommand(const String& json) {
     }
 
     if (act == "SERVO_CLOSE") {
-      setDemoServo(SERVO_CLOSED);
+      forceServoClosed("manual CLOSE command");
       publishTelemetry(true);
       return;
     }
@@ -630,7 +721,7 @@ void processCommand(const String& json) {
       Serial.println(F("SERVO_OPEN rejected — emergency override active."));
       publishAlarm("COMMAND_REJECTED", "WARNING",
                    "OPEN rejected during emergency (demo servo forced CLOSED)");
-      setDemoServo(SERVO_CLOSED);
+      forceServoClosed("OPEN rejected — emergency");
       publishTelemetry(true);
       return;
     }
@@ -743,7 +834,7 @@ void publishDeviceHeartbeat() {
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeSec"] = (millis() - bootMs) / 1000UL;
   doc["warmup"] = inWarmup();
-  doc["firmware"] = "1.2.0-emqx";
+  doc["firmware"] = "1.3.0-actuators";
   doc["ts"] = millis() / 1000UL;
   publishJson(TOPIC_DEVICE, doc, true);
 }
