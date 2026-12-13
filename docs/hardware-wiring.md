@@ -26,7 +26,8 @@
 | Red LED (alarm/event) | GPIO25 (D25) | Output | Through 220 Ω |
 | Green LED (Wi-Fi) | GPIO26 (D26) | Output | On when Wi-Fi connected |
 | Blue LED (power) | 3.3V + GND only | — | Hardware power indicator (no GPIO) |
-| Optional reset button | GPIO0 / BOOT | Input (pull-up) | Hold for safety reset when safe |
+| Board reset button | EN ↔ GND | Hardware | Momentary button: reboot ESP32 (safe CLOSED on boot) |
+| Optional soft reset | GPIO0 / BOOT | Input (pull-up) | Hold ~2s for software safety reset when safe |
 
 ## Detailed Wiring
 

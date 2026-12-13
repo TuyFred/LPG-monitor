@@ -558,35 +558,41 @@ td.mono { font-family: var(--mono); }
 }
 
 .live-clock {
-  display: grid;
-  justify-items: end;
-  gap: 1px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: var(--glass-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.55);
   border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  min-width: 118px;
+  box-shadow: none;
 }
 
 .live-clock-label {
   font-size: 0.68rem;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--ink-soft);
   font-weight: 600;
 }
 
+.live-clock-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+}
+
 .live-clock-time {
   font-family: var(--mono);
-  font-size: 1.05rem;
-  letter-spacing: 0.02em;
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
   color: var(--ink);
-  line-height: 1.1;
+  line-height: 1;
 }
 
 .live-clock-date {
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   color: var(--ink-soft);
 }
 
@@ -708,7 +714,126 @@ td.mono { font-family: var(--mono); }
   font-size: 0.85rem;
 }
 
-.control-panel { max-width: 720px; }
+.control-compact {
+  max-width: 420px;
+  padding: 14px;
+  display: grid;
+  gap: 12px;
+}
+
+.cc-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.16);
+  transition: background 0.2s ease;
+}
+
+.cc-mode.is-auto {
+  background: rgba(34, 197, 94, 0.16);
+}
+
+.cc-mode.is-manual {
+  background: rgba(249, 115, 22, 0.16);
+}
+
+.cc-seg {
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  border-radius: 8px;
+  padding: 7px 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cc-seg.auto.on {
+  background: linear-gradient(135deg, #22c55e, #16a34a);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(22, 163, 74, 0.35);
+}
+
+.cc-seg.manual.on {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.35);
+}
+
+.cc-sensors {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cc-sensors > div {
+  padding: 8px 6px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid var(--line);
+  text-align: center;
+  min-width: 0;
+}
+
+.cc-sensors span {
+  display: block;
+  font-size: 0.62rem;
+  color: var(--ink-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.cc-sensors strong {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.82rem;
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cc-sensors .ok { color: var(--green); }
+.cc-sensors .bad,
+.cc-pos .bad { color: var(--red); }
+
+.servo-track.slim {
+  height: 10px;
+  margin: 4px 0 6px;
+}
+
+.servo-track.slim .servo-knob {
+  width: 22px;
+  height: 8px;
+}
+
+.cc-pos {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.cc-pos strong {
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+
+.cc-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 6px;
+}
+
+.btn-sm {
+  padding: 8px 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  border-radius: 10px;
+}
 
 .bottom-nav { display: none; }
 .sidebar-backdrop { display: none; }
@@ -817,15 +942,19 @@ td.mono { font-family: var(--mono); }
   .install-inline { display: none; }
 
   .live-clock {
-    min-width: 0;
-    padding: 6px 8px;
+    padding: 5px 8px;
+    gap: 6px;
   }
 
   .live-clock-date { display: none; }
-  .live-clock-time { font-size: 0.92rem; }
+  .live-clock-time { font-size: 0.82rem; }
 }
 
 @media (max-width: 420px) {
   .metric-cards { grid-template-columns: 1fr 1fr; }
   .chip { padding: 6px 9px; font-size: 0.74rem; }
+  .control-compact { max-width: none; padding: 12px; }
+  .cc-sensors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cc-actions { gap: 5px; }
+  .btn-sm { padding: 9px 4px; font-size: 0.75rem; }
 }

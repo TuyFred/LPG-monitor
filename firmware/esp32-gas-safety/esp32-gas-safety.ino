@@ -408,9 +408,9 @@ void evaluateSafety() {
   warningActive = false;
   gasLeakActive = false;
 
+  // AUTOMATIC: always keep servo CLOSED when safe; danger paths already force CLOSED.
+  // MANUAL: leave position alone here (user OPEN/CLOSE), unless emergency above forced CLOSED.
   if (operatingMode == MODE_AUTOMATIC) {
-    // In automatic, keep demo closed unless you later add a scheduled open policy.
-    // For academic safety demos, closed is the preferred idle position.
     setDemoServo(SERVO_CLOSED);
   }
 }
@@ -539,14 +539,22 @@ void processCommand(const String& json) {
     return;
   }
 
-  if (act == "SERVO_CLOSE") {
-    setDemoServo(SERVO_CLOSED);
-    publishTelemetry(true);
-    return;
-  }
+  if (act == "SERVO_CLOSE" || act == "SERVO_OPEN") {
+    // OPEN/CLOSE buttons only work in MANUAL mode.
+    // AUTOMATIC mode moves the servo itself when sensors detect danger.
+    if (operatingMode != MODE_MANUAL) {
+      Serial.println(F("Servo move rejected — switch to MANUAL mode."));
+      publishAlarm("COMMAND_REJECTED", "WARNING", "OPEN/CLOSE only in MANUAL mode");
+      return;
+    }
 
-  if (act == "SERVO_OPEN") {
-    // Never allow manual open during emergency / fire / gas leak / warm-up fault
+    if (act == "SERVO_CLOSE") {
+      setDemoServo(SERVO_CLOSED);
+      publishTelemetry(true);
+      return;
+    }
+
+    // SERVO_OPEN — never during emergency
     if (emergencyLatched || flameActive || gasLeakActive ||
         condition == COND_FIRE || condition == COND_GAS_LEAK) {
       Serial.println(F("SERVO_OPEN rejected — emergency override active."));
@@ -556,10 +564,7 @@ void processCommand(const String& json) {
       publishTelemetry(true);
       return;
     }
-    if (operatingMode != MODE_MANUAL) {
-      Serial.println(F("SERVO_OPEN rejected — not in MANUAL mode."));
-      return;
-    }
+
     setDemoServo(SERVO_OPEN);
     publishTelemetry(true);
     return;

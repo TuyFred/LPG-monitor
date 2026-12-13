@@ -46,7 +46,8 @@
 #define PIN_LED_RED         25   // D25 alarm / event
 #define PIN_LED_GREEN       26   // D26 Wi-Fi connected
 // Blue LED is hardware-only: 3.3V --[220R]--> LED --> GND (no GPIO)
-#define PIN_RESET_BTN       0    // BOOT button = safety reset
+// Physical EN button (EN to GND) reboots the board — firmware starts CLOSED.
+#define PIN_RESET_BTN       0    // Optional BOOT soft safety reset (hold ~2s)
 
 // =============================================================================
 // Demo servo angles (demonstration regulator model ONLY)

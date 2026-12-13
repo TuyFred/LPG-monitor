@@ -1,59 +1,92 @@
 export default function ServoPanel({ state, sendCommand }) {
   const mode = state.mode || state.status?.mode || 'AUTOMATIC';
+  const isManual = mode === 'MANUAL';
   const position = state.servo?.position || state.status?.servo || 'CLOSED';
+  const condition = state.status?.condition || 'UNKNOWN';
+  const mq2 = state.sensors?.mq2?.raw ?? '—';
+  const mq6 = state.sensors?.mq6?.raw ?? '—';
+  const flame = state.sensors?.flame?.detected;
   const emergency =
     state.status?.emergency ||
     state.servo?.emergencyOverride ||
-    state.status?.condition === 'FIRE' ||
-    state.status?.condition === 'GAS_LEAK';
+    condition === 'FIRE' ||
+    condition === 'GAS_LEAK';
 
-  const openDisabled = mode !== 'MANUAL' || emergency;
+  const canMove = isManual && !emergency;
 
   return (
-    <section className="glass panel control-panel">
-      <h3>Servo</h3>
-
-      <div className="mode-toggle">
+    <section className="glass panel control-compact">
+      <div className={`cc-mode ${isManual ? 'is-manual' : 'is-auto'}`}>
         <button
           type="button"
-          className={`btn ${mode === 'AUTOMATIC' ? 'active' : ''}`}
+          className={`cc-seg auto ${!isManual ? 'on' : ''}`}
           onClick={() => sendCommand('SET_MODE_AUTOMATIC')}
         >
-          Automatic
+          Auto
         </button>
         <button
           type="button"
-          className={`btn ${mode === 'MANUAL' ? 'active' : ''}`}
+          className={`cc-seg manual ${isManual ? 'on' : ''}`}
           onClick={() => sendCommand('SET_MODE_MANUAL')}
         >
           Manual
         </button>
       </div>
 
-      <div className="controls">
-        <button
-          type="button"
-          className="btn primary"
-          disabled={openDisabled}
-          onClick={() => sendCommand('SERVO_OPEN')}
-        >
-          OPEN
-        </button>
-        <button type="button" className="btn" onClick={() => sendCommand('SERVO_CLOSE')}>
-          CLOSE
-        </button>
-        <button type="button" className="btn danger" onClick={() => sendCommand('SAFETY_RESET')}>
-          Reset
-        </button>
+      <div className="cc-sensors">
+        <div>
+          <span>MQ2</span>
+          <strong>{mq2}</strong>
+        </div>
+        <div>
+          <span>MQ6</span>
+          <strong>{mq6}</strong>
+        </div>
+        <div>
+          <span>Flame</span>
+          <strong className={flame ? 'bad' : 'ok'}>{flame ? 'YES' : 'NO'}</strong>
+        </div>
+        <div>
+          <span>Status</span>
+          <strong className={emergency ? 'bad' : ''}>{condition}</strong>
+        </div>
       </div>
 
-      <div className="servo-track">
-        <div className={`servo-knob ${position === 'OPEN' ? 'open' : 'closed'}`} />
+      <div className="cc-servo">
+        <div className="servo-track slim">
+          <div className={`servo-knob ${position === 'OPEN' ? 'open' : 'closed'}`} />
+        </div>
+        <div className="cc-pos">
+          <span>CLOSED</span>
+          <strong className={emergency ? 'bad' : ''}>{position}</strong>
+          <span>OPEN</span>
+        </div>
       </div>
-      <div className="servo-labels">
-        <span>CLOSED</span>
-        <strong style={{ color: emergency ? 'var(--red)' : 'var(--ink)' }}>{position}</strong>
-        <span>OPEN</span>
+
+      <div className="cc-actions">
+        <button
+          type="button"
+          className="btn primary btn-sm"
+          disabled={!canMove}
+          onClick={() => sendCommand('SERVO_OPEN')}
+        >
+          Open
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={!canMove}
+          onClick={() => sendCommand('SERVO_CLOSE')}
+        >
+          Close
+        </button>
+        <button
+          type="button"
+          className="btn danger btn-sm"
+          onClick={() => sendCommand('SAFETY_RESET')}
+        >
+          Reset
+        </button>
       </div>
     </section>
   );

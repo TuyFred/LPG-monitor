@@ -95,10 +95,11 @@ function processCommand(mqttPublish, body = {}) {
     return result;
   }
 
-  if (action === 'SERVO_OPEN' && stateService.state.mode !== 'MANUAL') {
+  if ((action === 'SERVO_OPEN' || action === 'SERVO_CLOSE') &&
+      stateService.state.mode !== 'MANUAL') {
     const result = {
       accepted: false,
-      reason: 'Manual mode required',
+      reason: 'OPEN/CLOSE only in Manual mode',
       action,
       requestId,
     };
