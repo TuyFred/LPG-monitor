@@ -21,8 +21,9 @@ export default function InstallApp({ compact = false }) {
   useEffect(() => {
     if (isStandalone()) setInstalled(true);
 
+    // Do not call preventDefault() — lets the browser show its install banner.
+    // Still keep the event so our "Install" button can call prompt().
     const onBip = (e) => {
-      e.preventDefault();
       setDeferred(e);
     };
     const onInstalled = () => {
@@ -39,14 +40,17 @@ export default function InstallApp({ compact = false }) {
   }, []);
 
   const install = async () => {
-    if (deferred) {
-      deferred.prompt();
-      const choice = await deferred.userChoice;
-      if (choice.outcome === 'accepted') setInstalled(true);
+    if (deferred && typeof deferred.prompt === 'function') {
+      try {
+        deferred.prompt();
+        const choice = await deferred.userChoice;
+        if (choice.outcome === 'accepted') setInstalled(true);
+      } catch {
+        /* ignore */
+      }
       setDeferred(null);
       return;
     }
-    // iPhone / iPad: Safari has no install prompt — show Add to Home Screen steps
     setShowIos(true);
   };
 
@@ -83,24 +87,24 @@ export default function InstallApp({ compact = false }) {
             {ios ? (
               <ol className="ios-install-steps">
                 <li>
-                  Tap the <strong>Share</strong> button <span className="ios-share">⎋</span> in Safari
+                  Tap the <strong>Share</strong> button in Safari
                 </li>
                 <li>
                   Scroll and tap <strong>Add to Home Screen</strong>
                 </li>
                 <li>
-                  Tap <strong>Add</strong> — open <strong>LPG Monitor</strong> from your Home Screen
+                  Tap <strong>Add</strong> — open <strong>LPG Monitor</strong> from Home Screen
                 </li>
               </ol>
             ) : (
               <ol className="ios-install-steps">
                 <li>Open the browser menu (⋮ or Install)</li>
-                <li>Choose <strong>Install app</strong> / <strong>Add to Home Screen</strong></li>
+                <li>
+                  Choose <strong>Install app</strong> / <strong>Add to Home Screen</strong>
+                </li>
               </ol>
             )}
-            <p className="install-hint">
-              Works from the website — no App Store needed. Use Safari on iPhone.
-            </p>
+            <p className="install-hint">Works from the website — no App Store needed.</p>
             <button type="button" className="btn primary" onClick={() => setShowIos(false)}>
               Got it
             </button>

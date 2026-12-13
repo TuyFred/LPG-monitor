@@ -1,8 +1,5 @@
 # Render Web Service — Node.js API + MQTT + Socket.IO + Node-RED
-# NO database addon required (uses JSON file: backend/data/safety.json)
-#
-# Dashboard can stay on Vercel: set VITE_API_URL to this service URL.
-# Note: free tier disk is temporary (history resets on redeploy/restart).
+# NO database addon. Live data from public EMQX (same as ESP32).
 
 services:
   - type: web
@@ -21,12 +18,14 @@ services:
       - key: DATABASE_PATH
         value: "./data/safety.json"
       - key: CORS_ORIGIN
-        value: "https://*.vercel.app,http://localhost:5173,*"
+        value: "https://dashboard-wine-psi.vercel.app,https://*.vercel.app,*"
       - key: MQTT_URL
-        sync: false
+        value: "mqtt://broker.emqx.io:1883"
       - key: MQTT_USERNAME
-        sync: false
+        value: ""
       - key: MQTT_PASSWORD
-        sync: false
+        value: ""
       - key: MQTT_CLIENT_ID
         value: lpg-backend-render
+      - key: MQTT_TOPIC_ROOT
+        value: gas-safety/esp32-01

@@ -47,10 +47,13 @@ function parseCorsOrigin(raw) {
 const config = {
   port: Number(process.env.PORT || 4000),
   corsOrigin: parseCorsOrigin(process.env.CORS_ORIGIN),
-  mqttUrl: process.env.MQTT_URL || 'mqtt://localhost:1883',
+  // Default = same public broker as ESP32 (anonymous)
+  mqttUrl: process.env.MQTT_URL || 'mqtt://broker.emqx.io:1883',
   mqttUsername: process.env.MQTT_USERNAME || '',
   mqttPassword: process.env.MQTT_PASSWORD || '',
-  mqttClientId: process.env.MQTT_CLIENT_ID || 'lpg-backend-01',
+  mqttClientId:
+    process.env.MQTT_CLIENT_ID ||
+    `lpg-backend-${Math.random().toString(16).slice(2, 8)}`,
   deviceOfflineMs: Number(process.env.DEVICE_OFFLINE_MS || 30000),
   databasePath:
     process.env.DATABASE_PATH ||

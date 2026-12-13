@@ -2,13 +2,26 @@ const express = require('express');
 const stateService = require('../services/stateService');
 const historyService = require('../services/historyService');
 const commandService = require('../services/commandService');
-const { publish } = require('../mqtt/mqttClient');
+const { publish, getMqttStatus } = require('../mqtt/mqttClient');
 const { requireAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
 router.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'lpg-detection-backend' });
+  const mqtt = getMqttStatus();
+  res.json({
+    ok: true,
+    service: 'lpg-detection-backend',
+    mqtt: {
+      connected: mqtt.connected,
+      url: mqtt.url,
+      lastTopic: mqtt.lastTopic,
+      lastMessageAt: mqtt.lastMessageAt,
+      topicRoot: (mqtt.topics && mqtt.topics.status
+        ? mqtt.topics.status.replace(/\/status$/, '')
+        : 'gas-safety/esp32-01'),
+    },
+  });
 });
 
 router.get('/state', requireAuth, (_req, res) => {

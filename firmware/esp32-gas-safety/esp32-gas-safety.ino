@@ -325,8 +325,8 @@ void reconnectMqtt() {
   if (ok) {
     Serial.println(F("OK"));
     mqttConnected = true;
+    // Only subscribe to commands — do NOT subscribe to /mode (avoids echo loop)
     mqttClient.subscribe(TOPIC_COMMAND, 1);
-    mqttClient.subscribe(TOPIC_MODE, 1);
     publishDeviceHeartbeat();
     publishTelemetry(true);
   } else {
