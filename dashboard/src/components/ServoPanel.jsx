@@ -49,10 +49,10 @@ export default function ServoPanel({ state, sendCommand }) {
 
       <p className="cc-hint">
         {isAuto
-          ? 'Auto: servo OPEN when safe, closes + buzzer if smoke/gas/fire is detected.'
+          ? 'Auto: OPEN when safe → CLOSED instantly on fire / smoke / gas detect.'
           : emergency
-            ? 'Manual mode: Close is available. Open is locked until Reset (air must be safe).'
-            : 'Manual mode: Open and Close are available.'}
+            ? 'Manual: Close available. Open locked until Reset (air must be safe).'
+            : 'Manual: Open and Close available. Detect still forces CLOSE.'}
       </p>
 
       <div className="cc-sensors">

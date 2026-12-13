@@ -55,10 +55,13 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 #define PIN_RESET_BTN 23
 // Blue LED: wire to 3.3V / GND only (power indicator — no GPIO)
 
-// Flame D0: 1 = LOW means flame (common). Set 0 if your module is inverted.
-#define FLAME_ACTIVE_LOW 1
-// Require N samples before latching flame (stops false red from noise/wiring)
-#define FLAME_CONFIRM_SAMPLES 3
+// Flame D0 polarity:
+//  -1 = auto-learn idle level during warm-up (recommended)
+//   1 = flame when pin LOW
+//   0 = flame when pin HIGH
+#define FLAME_ACTIVE_LOW -1
+// Require N consecutive samples before latching flame
+#define FLAME_CONFIRM_SAMPLES 2
 
 // Buzzer: PWM tone in Hz (ESP32 Arduino Core 3.x pin API: ledcAttach / ledcWrite).
 // If silent: check GPIO19↔buzzer SIG, shared GND, module VCC. Dashboard can TEST_BUZZER.
@@ -121,6 +124,12 @@ bool sensorFault = false;
 bool mqttConnected = false;
 bool buzzerHardwareOk = true;
 bool buzzerPwmReady = false;
+// Auto flame polarity: idleLevel = pin level with NO flame; flame = opposite
+int8_t flameActiveLow = (FLAME_ACTIVE_LOW < 0) ? 1 : (FLAME_ACTIVE_LOW ? 1 : 0);
+bool flamePolarityReady = (FLAME_ACTIVE_LOW >= 0);
+uint16_t flameIdleHighCount = 0;
+uint16_t flameIdleLowCount = 0;
+int flamePinLevel = HIGH;
 
 // Live detection levels (editable from dashboard → SET_THRESHOLDS)
 int thrMq2Warn = MQ2_WARN_DEFAULT;
@@ -170,6 +179,7 @@ void publishAlarm(const char* type, const char* severity, const char* message);
 void publishDeviceHeartbeat();
 void setDemoServo(ServoPosition pos);
 void forceServoClosed(const char* reason);
+void closeServoOnDetect(const char* reason);
 void openServoIfAutoSafe(const char* reason);
 void loadCalibration();
 void saveCalibration();
@@ -252,6 +262,12 @@ void loop() {
     Serial.print(mq6Raw);
     Serial.print(F(" fire="));
     Serial.print(flameActive ? 1 : 0);
+    Serial.print(F(" pin="));
+    Serial.print(flamePinLevel);
+    Serial.print(F(" pol="));
+    Serial.print(flameActiveLow ? F("LOW") : F("HIGH"));
+    Serial.print(F(" servo="));
+    Serial.print(servoToString(servoPosition));
     Serial.print(F(" cond="));
     Serial.print(conditionToString(condition));
     Serial.print(F(" red="));
@@ -269,7 +285,8 @@ void loop() {
 void setupPins() {
   pinMode(PIN_MQ2, INPUT);
   pinMode(PIN_MQ6, INPUT);
-  pinMode(PIN_FLAME, INPUT_PULLUP);
+  // External flame DO modules usually have their own pull — use floating INPUT
+  pinMode(PIN_FLAME, INPUT);
   pinMode(PIN_BUZZER, OUTPUT);
   pinMode(PIN_LED_GREEN, OUTPUT);
   pinMode(PIN_LED_RED, OUTPUT);
@@ -432,9 +449,11 @@ void forceServoClosed(const char* reason) {
     demoServo.attach(PIN_SERVO, 500, 2400);
   }
   servoPosition = SERVO_CLOSED;
-  // Write twice so the horn clearly reaches CLOSED under load
+  // Strong writes so the demo arm clearly reaches CLOSED
   demoServo.write(SERVO_ANGLE_CLOSED);
-  delay(30);
+  delay(40);
+  demoServo.write(SERVO_ANGLE_CLOSED);
+  delay(40);
   demoServo.write(SERVO_ANGLE_CLOSED);
   Serial.print(F("SERVO FORCED CLOSED — "));
   Serial.println(reason);
@@ -442,13 +461,23 @@ void forceServoClosed(const char* reason) {
 
 void openServoIfAutoSafe(const char* reason) {
   if (operatingMode != MODE_AUTOMATIC) return;
-  if (emergencyLatched || flameActive) return;
+  if (emergencyLatched || flameActive || flameRaw) return;
   if (condition == COND_FIRE || condition == COND_GAS_LEAK || condition == COND_WARNING) return;
   if (inWarmup()) return;
   if (servoPosition == SERVO_OPEN) return;
   setDemoServo(SERVO_OPEN);
   Serial.print(F("AUTO OPEN (safe) — "));
   Serial.println(reason);
+}
+
+void closeServoOnDetect(const char* reason) {
+  // Always close on detect (Auto or Manual) — demo safety first
+  if (servoPosition != SERVO_CLOSED) {
+    forceServoClosed(reason);
+  } else if (demoServo.attached()) {
+    // Re-assert angle even if already marked closed
+    demoServo.write(SERVO_ANGLE_CLOSED);
+  }
 }
 
 void actuatorSelfTest() {
@@ -620,17 +649,35 @@ void sampleSensors() {
   smokeHigh = mq2Raw >= thrMq2Alarm;
   gasHigh = mq6Raw >= thrMq6Alarm;
 
-  int flameReading = digitalRead(PIN_FLAME);
-#if FLAME_ACTIVE_LOW
-  flameRaw = (flameReading == LOW);
-#else
-  flameRaw = (flameReading == HIGH);
-#endif
+  flamePinLevel = digitalRead(PIN_FLAME);
+
+  // Learn idle polarity during warm-up (no flame held near sensor)
+  if (!flamePolarityReady && inWarmup()) {
+    if (flamePinLevel == HIGH) flameIdleHighCount++;
+    else flameIdleLowCount++;
+    // After enough samples, idle = majority; flame = opposite of idle
+    if ((flameIdleHighCount + flameIdleLowCount) >= 12) {
+      bool idleIsHigh = flameIdleHighCount >= flameIdleLowCount;
+      flameActiveLow = idleIsHigh ? 1 : 0;  // flame when opposite of idle
+      flamePolarityReady = true;
+      Serial.print(F("Flame polarity auto: idle="));
+      Serial.print(idleIsHigh ? F("HIGH") : F("LOW"));
+      Serial.print(F(" → flame when pin "));
+      Serial.println(flameActiveLow ? F("LOW") : F("HIGH"));
+    }
+  }
+
+  if (flameActiveLow) {
+    flameRaw = (flamePinLevel == LOW);
+  } else {
+    flameRaw = (flamePinLevel == HIGH);
+  }
 
   if (flameRaw) {
     if (flameHitCount < 255) flameHitCount++;
   } else {
-    flameHitCount = 0;
+    // Decay quickly so clear recovers fast, but keep 1-sample memory
+    if (flameHitCount > 0) flameHitCount--;
   }
   flameActive = (flameHitCount >= FLAME_CONFIRM_SAMPLES);
 }
@@ -673,10 +720,20 @@ void evaluateSafety() {
     if (flameActive) {
       condition = COND_FIRE;
       emergencyLatched = true;
-      forceServoClosed("FIRE during warm-up");
-      publishAlarm("FIRE", "CRITICAL", "Flame detected during warm-up");
+      closeServoOnDetect("FIRE during warm-up");
+      publishAlarm("FIRE", "CRITICAL", "Flame detected during warm-up — servo CLOSED");
     }
     return;
+  }
+
+  // If auto polarity never finished, finish it now from idle majority
+  if (!flamePolarityReady) {
+    bool idleIsHigh = flameIdleHighCount >= flameIdleLowCount;
+    flameActiveLow = idleIsHigh ? 1 : 0;
+    flamePolarityReady = true;
+    // Re-evaluate flame with learned polarity
+    flameRaw = flameActiveLow ? (flamePinLevel == LOW) : (flamePinLevel == HIGH);
+    flameActive = flameRaw;
   }
 
   const bool smokeWarn = mq2Raw >= thrMq2Warn;
@@ -696,7 +753,7 @@ void evaluateSafety() {
     emergencyLatched = true;
     gasLeakActive = anyGasCritical;
     warningActive = false;
-    forceServoClosed("FIRE high");
+    closeServoOnDetect("FIRE detected");
     return;
   }
 
@@ -718,7 +775,7 @@ void evaluateSafety() {
     emergencyLatched = true;
     gasLeakActive = true;
     warningActive = false;
-    forceServoClosed(smokeAlarm && gasAlarm ? "smoke+gas HIGH" : (smokeAlarm ? "smoke HIGH" : "gas HIGH"));
+    closeServoOnDetect(smokeAlarm && gasAlarm ? "smoke+gas HIGH" : (smokeAlarm ? "smoke HIGH" : "gas HIGH"));
     return;
   }
 
@@ -734,12 +791,12 @@ void evaluateSafety() {
       }
       // Still waiting — keep closed + red while clearing timer runs
       condition = COND_GAS_LEAK;
-      if (servoPosition != SERVO_CLOSED) forceServoClosed("waiting clear timer");
+      closeServoOnDetect("waiting clear timer");
       return;
     }
     // Not safe yet — keep emergency
     safeSinceMs = 0;
-    if (servoPosition != SERVO_CLOSED) forceServoClosed("emergency still active");
+    closeServoOnDetect("emergency still active");
     condition = COND_GAS_LEAK;
     gasLeakActive = true;
     return;
@@ -751,9 +808,7 @@ void evaluateSafety() {
     condition = COND_WARNING;
     warningActive = true;
     gasLeakActive = false;
-    if (operatingMode == MODE_AUTOMATIC) {
-      forceServoClosed("WARNING smoke/gas rising");
-    }
+    closeServoOnDetect("WARNING smoke/gas rising");
     return;
   }
 
@@ -767,24 +822,28 @@ void evaluateSafety() {
 
 void applyActuators() {
   // GREEN : Wi‑Fi
-  // RED   : only while critical (fire / high gas-smoke). Turns OFF after auto-clear or reset.
-  // BUZZER: loud 3–3.8 kHz siren when critical starts
-  // SERVO : AUTO OPEN when safe; CLOSED on warn/critical
+  // RED   : critical (fire / high gas-smoke)
+  // BUZZER: loud siren when critical starts
+  // SERVO : OPEN only when fully safe; CLOSED on fire / gas / warn
   bool critical =
-      emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK;
+      emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK || flameActive;
+  bool hazard = critical || condition == COND_WARNING || flameRaw;
 
   digitalWrite(PIN_LED_GREEN, WiFi.status() == WL_CONNECTED ? HIGH : LOW);
   digitalWrite(PIN_LED_RED, critical ? HIGH : LOW);
 
   if (critical && !prevCritical) {
-    forceServoClosed("critical alarm started");
+    closeServoOnDetect("critical alarm started");
     buzzerStartAlarm();
     publishTelemetry(true);
   }
 
+  if (hazard) {
+    closeServoOnDetect("hazard hold CLOSED");
+  }
+
   if (!critical) {
     if (buzzerActive) buzzerStop();
-    openServoIfAutoSafe("actuators safe");
   } else if (buzzerActive) {
     unsigned long elapsed = millis() - buzzerStartMs;
     if (elapsed >= BUZZER_DURATION_MS) {
@@ -802,8 +861,8 @@ void applyActuators() {
     }
   }
 
-  if (critical && servoPosition != SERVO_CLOSED) {
-    forceServoClosed("hold closed while critical");
+  if (!hazard) {
+    openServoIfAutoSafe("actuators safe");
   }
 
   // Push live snapshot immediately when condition changes
@@ -1016,9 +1075,13 @@ void publishTelemetry(bool force) {
   }
 
   {
-    StaticJsonDocument<128> doc;
+    StaticJsonDocument<192> doc;
     doc["detected"] = flameActive;
     doc["high"] = flameActive;
+    doc["raw"] = flameRaw;
+    doc["pin"] = flamePinLevel;
+    doc["activeLow"] = flameActiveLow ? true : false;
+    doc["polarityReady"] = flamePolarityReady;
     doc["role"] = "fire";
     doc["ts"] = ts;
     publishJson(TOPIC_FLAME, doc, false);
