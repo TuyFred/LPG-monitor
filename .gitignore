@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Env / secrets
+.env
+backend/.env
+dashboard/.env
+
+# Database / runtime
+backend/data/*.db
+backend/data/*.db-*
+backend/data/*.json
+
+# Build
+dashboard/dist/
+*.log
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/

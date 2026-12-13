@@ -1,0 +1,13 @@
+{
+  "name": "lpg-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Smart IoT LPG gas leakage and fire prevention monitor",
+  "scripts": {
+    "install:all": "npm install --prefix backend && npm install --prefix dashboard --script-shell \"C:\\\\Windows\\\\System32\\\\cmd.exe\"",
+    "dev:backend": "npm run dev --prefix backend",
+    "dev:dashboard": "npm run dev --prefix dashboard",
+    "build": "npm run build --prefix dashboard",
+    "start": "npm start --prefix backend"
+  }
+}

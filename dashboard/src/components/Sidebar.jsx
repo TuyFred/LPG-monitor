@@ -1,0 +1,36 @@
+const ITEMS = [
+  { id: 'overview', label: 'Overview', ico: '◉' },
+  { id: 'sensors', label: 'Sensors', ico: '◍' },
+  { id: 'control', label: 'Control', ico: '◎' },
+  { id: 'alarms', label: 'Alarms', ico: '⚠' },
+  { id: 'device', label: 'Device', ico: '⌁' },
+];
+
+export default function Sidebar({ active, onSelect, online }) {
+  return (
+    <aside className="sidebar">
+      <div className="sidebar-brand">
+        <div className="logo">LPG</div>
+        <div>
+          <h1>LPG Monitor</h1>
+          <p>{online ? 'Online' : 'Offline'}</p>
+        </div>
+      </div>
+
+      <ul className="nav-list">
+        {ITEMS.map((item) => (
+          <li key={item.id}>
+            <button
+              type="button"
+              className={`nav-item ${active === item.id ? 'active' : ''}`}
+              onClick={() => onSelect(item.id)}
+            >
+              <span className="nav-ico">{item.ico}</span>
+              {item.label}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </aside>
+  );
+}
