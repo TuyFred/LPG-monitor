@@ -1424,6 +1424,19 @@ td.mono { font-family: var(--mono); }
   color: var(--ink-soft);
 }
 
+.cc-actions-locked .btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.cc-lock-note {
+  margin: 0;
+  text-align: center;
+  font-size: 0.68rem;
+  color: #b45309;
+  font-weight: 600;
+}
+
 .cc-mode {
   display: grid;
   grid-template-columns: 1fr 1fr;

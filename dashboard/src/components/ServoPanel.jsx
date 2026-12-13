@@ -15,10 +15,9 @@ export default function ServoPanel({ state, sendCommand }) {
   const mqttOk = state.mqttConnected;
   const online = state.systemOnline && state.device?.online;
 
-  const canMove = isManual && !emergency;
-
-  const setAuto = () => sendCommand('SET_MODE_AUTOMATIC');
-  const setManual = () => sendCommand('SET_MODE_MANUAL');
+  // Open / Close ONLY in Manual mode (ESP32 + backend enforce the same rule)
+  const canOpen = isManual && !emergency;
+  const canClose = isManual;
 
   return (
     <section className="glass panel control-compact">
@@ -33,7 +32,7 @@ export default function ServoPanel({ state, sendCommand }) {
         <button
           type="button"
           className={`cc-seg auto ${isAuto ? 'on' : ''}`}
-          onClick={setAuto}
+          onClick={() => sendCommand('SET_MODE_AUTOMATIC')}
           aria-pressed={isAuto}
         >
           Auto
@@ -41,7 +40,7 @@ export default function ServoPanel({ state, sendCommand }) {
         <button
           type="button"
           className={`cc-seg manual ${isManual ? 'on' : ''}`}
-          onClick={setManual}
+          onClick={() => sendCommand('SET_MODE_MANUAL')}
           aria-pressed={isManual}
         >
           Manual
@@ -50,10 +49,10 @@ export default function ServoPanel({ state, sendCommand }) {
 
       <p className="cc-hint">
         {isAuto
-          ? 'Automatic: ESP32 closes the demo servo on warning / gas / fire. Open/Close buttons are locked.'
+          ? 'Auto mode: Open/Close are disabled. ESP32 moves the demo servo for safety.'
           : emergency
-            ? 'Manual: Open locked while emergency is active. Use Reset when air is safe.'
-            : 'Manual: you may Open or Close the demo servo. Emergency still forces CLOSED.'}
+            ? 'Manual mode: Close is available. Open is locked until Reset (air must be safe).'
+            : 'Manual mode: Open and Close are available.'}
       </p>
 
       <div className="cc-sensors">
@@ -89,28 +88,34 @@ export default function ServoPanel({ state, sendCommand }) {
         </div>
       </div>
 
-      <div className="cc-actions">
+      <div className={`cc-actions ${isAuto ? 'cc-actions-locked' : ''}`}>
         <button
           type="button"
           className="btn primary btn-sm"
-          disabled={!canMove}
+          disabled={!canOpen}
           title={
             isAuto
-              ? 'Switch to Manual to open'
+              ? 'Only in Manual mode'
               : emergency
-                ? 'Blocked during emergency'
+                ? 'Open blocked during emergency'
                 : 'Open demo servo'
           }
-          onClick={() => sendCommand('SERVO_OPEN')}
+          onClick={() => {
+            if (!canOpen) return;
+            sendCommand('SERVO_OPEN');
+          }}
         >
           Open
         </button>
         <button
           type="button"
           className="btn btn-sm"
-          disabled={!canMove}
-          title={isAuto ? 'Switch to Manual to close' : 'Close demo servo'}
-          onClick={() => sendCommand('SERVO_CLOSE')}
+          disabled={!canClose}
+          title={isAuto ? 'Only in Manual mode' : 'Close demo servo'}
+          onClick={() => {
+            if (!canClose) return;
+            sendCommand('SERVO_CLOSE');
+          }}
         >
           Close
         </button>
@@ -123,6 +128,10 @@ export default function ServoPanel({ state, sendCommand }) {
           Reset
         </button>
       </div>
+
+      {isAuto && (
+        <p className="cc-lock-note">Open / Close → switch to <strong>Manual</strong></p>
+      )}
     </section>
   );
 }

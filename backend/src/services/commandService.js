@@ -110,11 +110,12 @@ function processCommand(mqttPublish, body = {}) {
     return result;
   }
 
+  // Open and Close are Manual-only (Auto mode = ESP32 safety only)
   if ((action === 'SERVO_OPEN' || action === 'SERVO_CLOSE') &&
       stateService.state.mode !== 'MANUAL') {
     const result = {
       accepted: false,
-      reason: 'OPEN/CLOSE only in Manual mode',
+      reason: 'Switch to Manual mode to use Open/Close',
       action,
       requestId,
     };
