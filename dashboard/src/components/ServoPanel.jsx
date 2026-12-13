@@ -15,8 +15,8 @@ export default function ServoPanel({ state, sendCommand }) {
   const mqttOk = state.mqttConnected;
   const online = state.systemOnline && state.device?.online;
 
-  // Open / Close ONLY in Manual mode (ESP32 + backend enforce the same rule)
-  const canOpen = isManual && !emergency;
+  // Open / Close ONLY in Manual — Auto moves the servo by itself
+  const canOpen = isManual;
   const canClose = isManual;
 
   return (
@@ -49,10 +49,8 @@ export default function ServoPanel({ state, sendCommand }) {
 
       <p className="cc-hint">
         {isAuto
-          ? 'Auto: OPEN when safe → CLOSED instantly on fire / smoke / gas detect.'
-          : emergency
-            ? 'Manual: Close available. Open locked until Reset (air must be safe).'
-            : 'Manual: Open and Close available. Detect still forces CLOSE.'}
+          ? 'Auto: servo OPEN when safe, CLOSE on detect, OPEN again when clear. Open/Close buttons off.'
+          : 'Manual: you control Open and Close. Auto detect will not move the servo.'}
       </p>
 
       <div className="cc-sensors">
@@ -93,13 +91,7 @@ export default function ServoPanel({ state, sendCommand }) {
           type="button"
           className="btn primary btn-sm"
           disabled={!canOpen}
-          title={
-            isAuto
-              ? 'Only in Manual mode'
-              : emergency
-                ? 'Open blocked during emergency'
-                : 'Open demo servo'
-          }
+          title={isAuto ? 'Only in Manual mode' : 'Open demo servo'}
           onClick={() => {
             if (!canOpen) return;
             sendCommand('SERVO_OPEN');

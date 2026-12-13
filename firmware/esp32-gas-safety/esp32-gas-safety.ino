@@ -92,8 +92,8 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 #define SERVO_ANGLE_CLOSED 0
 #define SERVO_ANGLE_OPEN 180
 
-// AUTO: servo OPEN while safe, CLOSED when smoke/gas/fire detected
-// MANUAL: Open/Close only from dashboard
+// AUTO: servo OPEN while safe → CLOSED on detect → OPEN again when clear
+// MANUAL: servo moves ONLY from dashboard Open/Close (no auto move)
 
 enum OperatingMode { MODE_AUTOMATIC = 0, MODE_MANUAL = 1 };
 enum SafetyCondition {
@@ -471,11 +471,11 @@ void openServoIfAutoSafe(const char* reason) {
 }
 
 void closeServoOnDetect(const char* reason) {
-  // Always close on detect (Auto or Manual) — demo safety first
+  // AUTO only — Manual waits for dashboard Open/Close
+  if (operatingMode != MODE_AUTOMATIC) return;
   if (servoPosition != SERVO_CLOSED) {
     forceServoClosed(reason);
   } else if (demoServo.attached()) {
-    // Re-assert angle even if already marked closed
     demoServo.write(SERVO_ANGLE_CLOSED);
   }
 }
@@ -838,8 +838,13 @@ void applyActuators() {
     publishTelemetry(true);
   }
 
-  if (hazard) {
-    closeServoOnDetect("hazard hold CLOSED");
+  // Servo auto move only in AUTOMATIC
+  if (operatingMode == MODE_AUTOMATIC) {
+    if (hazard) {
+      closeServoOnDetect("hazard hold CLOSED");
+    } else {
+      openServoIfAutoSafe("actuators safe");
+    }
   }
 
   if (!critical) {
@@ -859,10 +864,6 @@ void applyActuators() {
         buzzerBitBangBurst(hz, 35);
       }
     }
-  }
-
-  if (!hazard) {
-    openServoIfAutoSafe("actuators safe");
   }
 
   // Push live snapshot immediately when condition changes
@@ -961,22 +962,21 @@ void processCommand(const String& json) {
 
   if (act == "SET_MODE_MANUAL") {
     operatingMode = MODE_MANUAL;
-    Serial.println(F("Mode -> MANUAL"));
+    // Leave servo where it is — user controls Open/Close from now
+    Serial.println(F("Mode -> MANUAL (Open/Close from dashboard only)"));
     publishTelemetry(true);
     return;
   }
 
   if (act == "SET_MODE_AUTOMATIC") {
     operatingMode = MODE_AUTOMATIC;
-    if (emergencyLatched || flameActive) {
-      forceServoClosed("AUTO while emergency");
-    } else {
-      openServoIfAutoSafe("SET_MODE_AUTOMATIC");
-      if (servoPosition != SERVO_OPEN && !inWarmup()) {
-        setDemoServo(SERVO_OPEN);
-      }
+    if (emergencyLatched || flameActive || condition == COND_WARNING ||
+        condition == COND_FIRE || condition == COND_GAS_LEAK) {
+      forceServoClosed("AUTO on — hazard present");
+    } else if (!inWarmup()) {
+      setDemoServo(SERVO_OPEN);
     }
-    Serial.println(F("Mode -> AUTOMATIC (OPEN when safe)"));
+    Serial.println(F("Mode -> AUTOMATIC (OPEN safe / CLOSE on detect)"));
     publishTelemetry(true);
     return;
   }
@@ -1011,22 +1011,14 @@ void processCommand(const String& json) {
     }
 
     if (act == "SERVO_CLOSE") {
-      forceServoClosed("manual CLOSE command");
+      forceServoClosed("manual CLOSE");
       publishTelemetry(true);
       return;
     }
 
-    if (emergencyLatched || flameActive || gasLeakActive ||
-        condition == COND_FIRE || condition == COND_GAS_LEAK) {
-      Serial.println(F("SERVO_OPEN rejected — emergency override active."));
-      publishAlarm("COMMAND_REJECTED", "WARNING",
-                   "OPEN rejected during emergency (demo servo forced CLOSED)");
-      forceServoClosed("OPEN rejected — emergency");
-      publishTelemetry(true);
-      return;
-    }
-
+    // Manual mode: operator fully controls Open (demo servo only)
     setDemoServo(SERVO_OPEN);
+    Serial.println(F("SERVO_OPEN (manual)"));
     publishTelemetry(true);
     return;
   }

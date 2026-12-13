@@ -118,24 +118,7 @@ function processCommand(mqttPublish, body = {}) {
     return result;
   }
 
-  if (action === 'SERVO_OPEN' && stateService.isEmergencyActive()) {
-    const result = {
-      accepted: false,
-      reason: 'Emergency active',
-      action,
-      requestId,
-    };
-    historyService.insertCommand({
-      action,
-      source,
-      accepted: false,
-      reason: result.reason,
-      payload: body,
-    });
-    return result;
-  }
-
-  // Open and Close are Manual-only (Auto mode = ESP32 safety only)
+  // Open and Close are Manual-only (Auto mode moves servo by itself)
   if ((action === 'SERVO_OPEN' || action === 'SERVO_CLOSE') &&
       stateService.state.mode !== 'MANUAL') {
     const result = {
