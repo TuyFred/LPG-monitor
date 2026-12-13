@@ -10,6 +10,7 @@ import NotificationCenter from './components/NotificationCenter';
 import InstallApp from './components/InstallApp';
 import LiveClock from './components/LiveClock';
 import LoginPage from './components/LoginPage';
+import { NAV_ICONS } from './components/NavIcons';
 import { useAuth } from './hooks/useAuth';
 import { useSafetySocket } from './hooks/useSafetySocket';
 
@@ -23,11 +24,11 @@ const TITLES = {
 };
 
 const MOBILE_NAV = [
-  { id: 'overview', label: 'Home', ico: '◉' },
-  { id: 'sensors', label: 'Sensors', ico: '◍' },
-  { id: 'control', label: 'Control', ico: '◎' },
-  { id: 'record', label: 'Record', ico: '☰' },
-  { id: 'alarms', label: 'Alarms', ico: '⚠' },
+  { id: 'overview', label: 'Home' },
+  { id: 'sensors', label: 'Sensors' },
+  { id: 'control', label: 'Control' },
+  { id: 'record', label: 'Record' },
+  { id: 'alarms', label: 'Alarms' },
 ];
 
 export default function App() {
@@ -155,17 +156,22 @@ export default function App() {
       </main>
 
       <nav className="bottom-nav" aria-label="Mobile">
-        {MOBILE_NAV.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`bottom-item ${page === item.id ? 'active' : ''}`}
-            onClick={() => setPage(item.id)}
-          >
-            <span>{item.ico}</span>
-            <small>{item.label}</small>
-          </button>
-        ))}
+        {MOBILE_NAV.map((item) => {
+          const Ico = NAV_ICONS[item.id];
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`bottom-item ${page === item.id ? 'active' : ''}`}
+              onClick={() => setPage(item.id)}
+            >
+              <span className="bottom-ico">
+                <Ico className="bottom-svg" />
+              </span>
+              <small>{item.label}</small>
+            </button>
+          );
+        })}
       </nav>
     </div>
   );
