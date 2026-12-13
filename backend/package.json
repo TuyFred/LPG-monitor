@@ -16,6 +16,7 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "mqtt": "^5.10.3",
+    "node-red": "^4.0.9",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {

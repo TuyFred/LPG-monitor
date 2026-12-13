@@ -11,6 +11,8 @@ const apiRouter = require('./routes/api');
 const authRouter = require('./routes/auth');
 const { startMqtt } = require('./mqtt/mqttClient');
 const { attachSocketHandlers } = require('./socket/socketHub');
+const { startNodeRed } = require('./nodeRed');
+const credentials = require('./authCredentials');
 
 getDb();
 
@@ -27,35 +29,52 @@ const io = new Server(server, {
 app.set('io', io);
 
 app.use(cors({ origin: config.corsOrigin }));
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
 
 app.get('/api', (_req, res) => {
   res.json({
-    name: 'LPG Monitor Backend',
+    name: 'LPG Monitor',
     health: '/api/health',
+    nodeRed: '/red',
+    login: credentials.email,
   });
 });
 
 app.use('/api/auth', authRouter);
 app.use('/api', apiRouter);
 
-const dashboardDist = path.join(__dirname, '..', '..', 'dashboard', 'dist');
-if (config.serveDashboard && fs.existsSync(dashboardDist)) {
-  app.use(express.static(dashboardDist));
-  app.get('*', (req, res, next) => {
-    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
-      return next();
-    }
-    res.sendFile(path.join(dashboardDist, 'index.html'));
-  });
-  console.log('[Host] Serving dashboard from', dashboardDist);
-}
-
 attachSocketHandlers(io);
 startMqtt(io);
 
-server.listen(config.port, () => {
-  console.log(`Backend listening on http://localhost:${config.port}`);
-  console.log(`CORS origin: ${JSON.stringify(config.corsOrigin)}`);
-  console.log(`History store: ${path.resolve(getDb().path)}`);
+async function boot() {
+  await startNodeRed(server, app);
+
+  const dashboardDist = path.join(__dirname, '..', '..', 'dashboard', 'dist');
+  if (config.serveDashboard && fs.existsSync(dashboardDist)) {
+    app.use(express.static(dashboardDist));
+    app.get('*', (req, res, next) => {
+      if (
+        req.path.startsWith('/api') ||
+        req.path.startsWith('/socket.io') ||
+        req.path.startsWith('/red') ||
+        req.path.startsWith('/red-api')
+      ) {
+        return next();
+      }
+      res.sendFile(path.join(dashboardDist, 'index.html'));
+    });
+    console.log('[Host] Serving dashboard from', dashboardDist);
+  }
+
+  server.listen(config.port, () => {
+    console.log(`LPG Monitor on http://localhost:${config.port}`);
+    console.log(`Login: ${credentials.email}`);
+    console.log(`Node-RED: http://localhost:${config.port}/red`);
+    console.log(`History: ${path.resolve(getDb().path)}`);
+  });
+}
+
+boot().catch((err) => {
+  console.error('Boot failed', err);
+  process.exit(1);
 });

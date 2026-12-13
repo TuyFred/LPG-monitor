@@ -1,14 +1,21 @@
 const { getDb } = require('../db/database');
 
+let sensorWriteCount = 0;
+
 function insertSensorReading(sensor, payload) {
   const db = getDb();
-  db.insert('sensor_readings', {
-    sensor,
-    raw: payload.raw ?? null,
-    level: payload.level ?? (payload.detected ? 1 : 0),
-    valid: payload.valid === false ? 0 : 1,
-    payload: JSON.stringify(payload),
-  });
+  sensorWriteCount += 1;
+  db.insert(
+    'sensor_readings',
+    {
+      sensor,
+      raw: payload.raw ?? null,
+      level: payload.level ?? (payload.detected ? 1 : 0),
+      valid: payload.valid === false ? 0 : 1,
+      payload: JSON.stringify(payload),
+    },
+    { immediate: sensorWriteCount % 20 === 0 }
+  );
 }
 
 function insertAlarm(payload) {

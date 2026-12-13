@@ -64,7 +64,7 @@ export default function LoginPage({ onLogin, error, setError }) {
         </button>
 
         <p className="login-hint">
-          Vercel needs <code>VITE_API_URL</code> pointing to your Node backend.
+          Use the one Node server (Render/Railway). Login is saved in backend code.
         </p>
       </form>
     </div>

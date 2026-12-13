@@ -10,6 +10,8 @@ dashboard/.env
 backend/data/*.db
 backend/data/*.db-*
 backend/data/*.json
+backend/data/*.bak
+backend/node-red-data/
 
 # Build
 dashboard/dist/

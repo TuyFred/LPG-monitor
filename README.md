@@ -39,12 +39,13 @@ All captures are written to `backend/data/safety.json`:
 - commands (flush immediately)
 - device online/offline events
 
-## Hosting
+## Login (in code)
 
-See [docs/hosting.md](docs/hosting.md).
+`backend/src/authCredentials.js` → `lpg@system.com` / `Password123@!`
 
-- **Vercel**: deploy `dashboard/` only; set `VITE_API_URL` + `VITE_SOCKET_URL` to your backend.
-- **Backend**: Railway / Render / Fly (Socket.IO + MQTT need an always-on Node host).
+## Hosting (one Node.js + Node-RED server)
+
+See [docs/hosting.md](docs/hosting.md). Prefer **Render/Railway** with `render.yaml` — serves dashboard + API + Socket.IO + Node-RED (`/red`). Data → `backend/data/safety.json`.
 
 ## Docs
 

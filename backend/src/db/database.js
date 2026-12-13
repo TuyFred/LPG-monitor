@@ -20,6 +20,7 @@ const emptyDb = () => ({
 
 let cache = null;
 let writeTimer = null;
+let writesSinceBackup = 0;
 
 function dbPath() {
   const configured = config.databasePath;
@@ -27,6 +28,10 @@ function dbPath() {
     return configured.replace(/\.db$/i, '.json');
   }
   return configured.endsWith('.json') ? configured : `${configured}.json`;
+}
+
+function backupPath() {
+  return `${dbPath()}.bak`;
 }
 
 function ensureLoaded() {
@@ -44,13 +49,23 @@ function ensureLoaded() {
         sequences: { ...emptyDb().sequences, ...(parsed.sequences || {}) },
       };
     } catch (err) {
-      console.error('[DB] Corrupt file, starting fresh backup', err.message);
+      console.error('[DB] Corrupt file, trying backup', err.message);
       try {
-        fs.copyFileSync(file, `${file}.corrupt-${Date.now()}.bak`);
+        fs.copyFileSync(file, `${file}.corrupt-${Date.now()}`);
+        if (fs.existsSync(backupPath())) {
+          const parsed = JSON.parse(fs.readFileSync(backupPath(), 'utf8'));
+          cache = {
+            ...emptyDb(),
+            ...parsed,
+            sequences: { ...emptyDb().sequences, ...(parsed.sequences || {}) },
+          };
+          console.log('[DB] Restored from .bak');
+        } else {
+          cache = emptyDb();
+        }
       } catch {
-        /* ignore */
+        cache = emptyDb();
       }
-      cache = emptyDb();
     }
   } else {
     cache = emptyDb();
@@ -62,9 +77,23 @@ function ensureLoaded() {
 function persistSync() {
   if (!cache) return;
   const file = dbPath();
+  const dir = path.dirname(file);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(cache, null, 2), 'utf8');
+  const payload = JSON.stringify(cache, null, 2);
+  fs.writeFileSync(tmp, payload, 'utf8');
   fs.renameSync(tmp, file);
+
+  writesSinceBackup += 1;
+  if (writesSinceBackup >= 25) {
+    writesSinceBackup = 0;
+    try {
+      fs.copyFileSync(file, backupPath());
+    } catch (err) {
+      console.error('[DB] Backup failed', err.message);
+    }
+  }
 }
 
 function schedulePersist() {
@@ -76,7 +105,7 @@ function schedulePersist() {
     } catch (err) {
       console.error('[DB] Persist failed', err.message);
     }
-  }, 200);
+  }, 150);
 }
 
 function nextId(table) {
@@ -98,10 +127,10 @@ function insert(table, row, options = {}) {
   db[table].push(full);
 
   const limits = {
-    sensor_readings: 8000,
-    alarm_events: 3000,
-    command_history: 3000,
-    device_events: 1500,
+    sensor_readings: 10000,
+    alarm_events: 5000,
+    command_history: 5000,
+    device_events: 2000,
   };
   const limit = limits[table] || 5000;
   if (db[table].length > limit) {
@@ -139,18 +168,33 @@ function initSchema() {
   persistSync();
 }
 
-// Flush on process exit
 function flushOnExit() {
   try {
     if (writeTimer) {
       clearTimeout(writeTimer);
       writeTimer = null;
     }
-    if (cache) persistSync();
+    if (cache) {
+      writesSinceBackup = 25;
+      persistSync();
+    }
   } catch {
     /* ignore */
   }
 }
+
+// Safety flush every 5s if dirty timer pending, plus always flush on exit
+setInterval(() => {
+  if (writeTimer) {
+    clearTimeout(writeTimer);
+    writeTimer = null;
+    try {
+      persistSync();
+    } catch (err) {
+      console.error('[DB] Interval flush failed', err.message);
+    }
+  }
+}, 5000).unref?.();
 
 process.on('exit', flushOnExit);
 process.on('SIGINT', () => {
