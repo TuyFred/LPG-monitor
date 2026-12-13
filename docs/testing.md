@@ -22,7 +22,7 @@ Expected: JSON with `ok: true` and a state snapshot.
 ## C. Sensor warm-up
 
 1. Power ESP32.
-2. Blue LED should blink; condition `WARMUP`.
+2. Blue power LED is on (3.3V/GND); green LED off until Wi-Fi connects; condition `WARMUP`.
 3. Wait ~90 seconds (configurable in `SENSOR_WARMUP_MS`).
 4. Condition becomes `NORMAL` if sensors valid and no stimulus.
 

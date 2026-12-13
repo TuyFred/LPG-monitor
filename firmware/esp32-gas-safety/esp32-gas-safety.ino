@@ -65,8 +65,9 @@ unsigned long bootMs = 0;
 unsigned long lastSampleMs = 0;
 unsigned long lastPublishMs = 0;
 unsigned long lastHeartbeatMs = 0;
-unsigned long lastBuzzerToggleMs = 0;
-bool buzzerOn = false;
+unsigned long buzzerStartMs = 0;
+bool buzzerActive = false;
+bool prevCritical = false;
 
 unsigned long resetBtnPressStart = 0;
 bool resetBtnArmed = false;
@@ -108,9 +109,9 @@ void setup() {
   setupPins();
   setupServoSafeClosed();  // Safe default on startup / power restore
 
-  // Blue LED blinks slowly during warm-up
-  digitalWrite(PIN_LED_BLUE, HIGH);
-  digitalWrite(PIN_LED_YELLOW, LOW);
+  // Green = Wi-Fi later; red/buzzer off at boot
+  // Blue power LED is wired to 3.3V/GND only (no GPIO)
+  digitalWrite(PIN_LED_GREEN, LOW);
   digitalWrite(PIN_LED_RED, LOW);
   digitalWrite(PIN_BUZZER, LOW);
 
@@ -170,14 +171,12 @@ void setupPins() {
   pinMode(PIN_MQ6, INPUT);
   pinMode(PIN_FLAME, INPUT_PULLUP);
   pinMode(PIN_BUZZER, OUTPUT);
-  pinMode(PIN_LED_BLUE, OUTPUT);
-  pinMode(PIN_LED_YELLOW, OUTPUT);
+  pinMode(PIN_LED_GREEN, OUTPUT);
   pinMode(PIN_LED_RED, OUTPUT);
   pinMode(PIN_RESET_BTN, INPUT_PULLUP);
 
   digitalWrite(PIN_BUZZER, LOW);
-  digitalWrite(PIN_LED_BLUE, LOW);
-  digitalWrite(PIN_LED_YELLOW, LOW);
+  digitalWrite(PIN_LED_GREEN, LOW);
   digitalWrite(PIN_LED_RED, LOW);
 }
 
@@ -418,39 +417,36 @@ void evaluateSafety() {
 
 void applyActuators() {
   bool critical = emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK;
+  bool event = critical || warningActive || condition == COND_SENSOR_FAULT;
 
-  // LEDs
-  if (condition == COND_WARMUP) {
-    // Slow blink blue
-    digitalWrite(PIN_LED_BLUE, ((millis() / 500) % 2) == 0);
-    digitalWrite(PIN_LED_YELLOW, LOW);
-    digitalWrite(PIN_LED_RED, LOW);
-  } else if (critical) {
-    digitalWrite(PIN_LED_BLUE, LOW);
-    digitalWrite(PIN_LED_YELLOW, LOW);
-    digitalWrite(PIN_LED_RED, HIGH);
-  } else if (warningActive || condition == COND_SENSOR_FAULT) {
-    digitalWrite(PIN_LED_BLUE, LOW);
-    digitalWrite(PIN_LED_YELLOW, HIGH);
-    digitalWrite(PIN_LED_RED, LOW);
-  } else {
-    digitalWrite(PIN_LED_BLUE, HIGH);
-    digitalWrite(PIN_LED_YELLOW, LOW);
-    digitalWrite(PIN_LED_RED, LOW);
+  // Green LED = Wi-Fi connected
+  digitalWrite(PIN_LED_GREEN, WiFi.status() == WL_CONNECTED ? HIGH : LOW);
+
+  // Red LED = something happened (alarm / warning / fault)
+  digitalWrite(PIN_LED_RED, event ? HIGH : LOW);
+
+  // Buzzer: sound once for 5 seconds when a critical alarm starts, then stop
+  if (critical && !prevCritical) {
+    buzzerStartMs = millis();
+    buzzerActive = true;
+    digitalWrite(PIN_BUZZER, HIGH);
   }
 
-  // Buzzer pattern for critical only
-  if (critical) {
-    unsigned long now = millis();
-    if (now - lastBuzzerToggleMs >= (buzzerOn ? BUZZER_ON_MS : BUZZER_OFF_MS)) {
-      lastBuzzerToggleMs = now;
-      buzzerOn = !buzzerOn;
-      digitalWrite(PIN_BUZZER, buzzerOn ? HIGH : LOW);
+  if (!critical) {
+    buzzerActive = false;
+    digitalWrite(PIN_BUZZER, LOW);
+  } else if (buzzerActive) {
+    if (millis() - buzzerStartMs >= BUZZER_DURATION_MS) {
+      buzzerActive = false;
+      digitalWrite(PIN_BUZZER, LOW);
+    } else {
+      digitalWrite(PIN_BUZZER, HIGH);
     }
   } else {
-    buzzerOn = false;
     digitalWrite(PIN_BUZZER, LOW);
   }
+
+  prevCritical = critical;
 }
 
 bool sensorsAreSafeForReset() {
@@ -473,7 +469,10 @@ void handleLocalResetButton() {
         emergencyLatched = false;
         gasLeakActive = false;
         condition = COND_NORMAL;
+        buzzerActive = false;
+        prevCritical = false;
         digitalWrite(PIN_BUZZER, LOW);
+        digitalWrite(PIN_LED_RED, LOW);
         Serial.println(F("Local SAFETY RESET accepted."));
         publishAlarm("RESET", "INFO", "Local safety reset after inspection");
         publishTelemetry(true);
@@ -526,7 +525,10 @@ void processCommand(const String& json) {
       emergencyLatched = false;
       gasLeakActive = false;
       condition = COND_NORMAL;
+      buzzerActive = false;
+      prevCritical = false;
       digitalWrite(PIN_BUZZER, LOW);
+      digitalWrite(PIN_LED_RED, LOW);
       publishAlarm("RESET", "INFO", "Remote safety reset after inspection");
       publishTelemetry(true);
       Serial.println(F("Remote SAFETY RESET accepted."));

@@ -19,9 +19,9 @@ flowchart LR
   subgraph Actuators
     SERVO[Demo Servo Signal]
     BUZ[Buzzer]
-    LEDB[Blue LED]
-    LEDY[Yellow LED]
-    LEDR[Red LED]
+    LEDB[Blue LED 3V3]
+    LEDG[Green LED WiFi]
+    LEDR[Red LED Alarm]
   end
 
   ESP32[ESP32]
@@ -30,15 +30,16 @@ flowchart LR
   MQ6 -->|GPIO35| ESP32
   FLAME -->|GPIO27| ESP32
   ESP32 -->|GPIO18| SERVO
-  ESP32 -->|GPIO25| BUZ
-  ESP32 -->|GPIO26| LEDB
-  ESP32 -->|GPIO14| LEDY
-  ESP32 -->|GPIO12| LEDR
+  ESP32 -->|GPIO19| BUZ
+  ESP32 -->|GPIO26| LEDG
+  ESP32 -->|GPIO25| LEDR
   USB --> ESP32
   EXT --> SERVO
+  USB -.->|3.3V| LEDB
   GND --- ESP32
   GND --- Sensors
   GND --- Actuators
+  GND --- LEDB
 ```
 
 ## ASCII Wiring Overview
@@ -57,10 +58,10 @@ flowchart LR
     Flame DO ---- GPIO27                       |                  |
                                                |                  |
     Servo SIG --- GPIO18 <---------------------+                  |
-    Buzzer  + --- GPIO25                                          |
-    Blue LED ---- GPIO26 --[220R]--|>|-- GND                      |
-    Yellow LED -- GPIO14 --[220R]--|>|-- GND                      |
-    Red LED ----- GPIO12 --[220R]--|>|-- GND                      |
+    Buzzer  + --- GPIO19 (D19)                                    |
+    Green LED --- GPIO26 (D26) --[220R]--|>|-- GND                |
+    Red LED ----- GPIO25 (D25) --[220R]--|>|-- GND                |
+    Blue LED ---- 3.3V --[220R]--|>|-- GND  (power only, no GPIO) |
                                                |                  |
     All GND -----------------------------------+------------------+
 ```

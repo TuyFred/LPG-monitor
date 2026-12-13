@@ -36,17 +36,17 @@
 #define TOPIC_DEVICE        "home/safety/device"
 
 // =============================================================================
-// GPIO pins
+// GPIO pins (Arduino IDE "Dx" labels = GPIO numbers on most ESP32 DevKit boards)
 // =============================================================================
-#define PIN_MQ2             34
-#define PIN_MQ6             35
-#define PIN_FLAME           27
-#define PIN_SERVO           18
-#define PIN_BUZZER          25
-#define PIN_LED_BLUE        26
-#define PIN_LED_YELLOW      14
-#define PIN_LED_RED         12
-#define PIN_RESET_BTN       0
+#define PIN_MQ2             34   // D34 MQ-2 AO
+#define PIN_MQ6             35   // D35 MQ-6 AO
+#define PIN_FLAME           27   // D27 Flame DO
+#define PIN_SERVO           18   // Demo servo signal
+#define PIN_BUZZER          19   // D19 buzzer
+#define PIN_LED_RED         25   // D25 alarm / event
+#define PIN_LED_GREEN       26   // D26 Wi-Fi connected
+// Blue LED is hardware-only: 3.3V --[220R]--> LED --> GND (no GPIO)
+#define PIN_RESET_BTN       0    // BOOT button = safety reset
 
 // =============================================================================
 // Demo servo angles (demonstration regulator model ONLY)
@@ -76,8 +76,7 @@
 #define PUBLISH_INTERVAL_MS 2000UL
 #define HEARTBEAT_MS        10000UL
 
-// Buzzer pattern
-#define BUZZER_ON_MS        200UL
-#define BUZZER_OFF_MS       200UL
+// Buzzer sounds for 5 seconds on alarm, then stops
+#define BUZZER_DURATION_MS  5000UL
 
 #endif

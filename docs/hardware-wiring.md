@@ -18,14 +18,14 @@
 
 | Component | ESP32 Pin | Direction | Notes |
 |-----------|-----------|-----------|-------|
-| MQ-2 analog (AO) | GPIO34 | Input (ADC1) | ADC1 only while Wi-Fi active |
-| MQ-6 analog (AO) | GPIO35 | Input (ADC1) | ADC1 only while Wi-Fi active |
-| Flame digital (DO) | GPIO27 | Input | Active LOW on many modules |
+| MQ-2 analog (AO) | GPIO34 (D34) | Input (ADC1) | ADC1 only while Wi-Fi active |
+| MQ-6 analog (AO) | GPIO35 (D35) | Input (ADC1) | ADC1 only while Wi-Fi active |
+| Flame digital (DO) | GPIO27 (D27) | Input | Active LOW on many modules |
 | Servo signal | GPIO18 | Output (PWM) | Demonstration regulator only |
-| Buzzer | GPIO25 | Output | Active HIGH |
-| Blue LED (system OK) | GPIO26 | Output | Through 220 Ω |
-| Yellow LED (warning) | GPIO14 | Output | Through 220 Ω |
-| Red LED (alarm) | GPIO12 | Output | Through 220 Ω |
+| Buzzer | GPIO19 (D19) | Output | Active HIGH, 5 s on alarm |
+| Red LED (alarm/event) | GPIO25 (D25) | Output | Through 220 Ω |
+| Green LED (Wi-Fi) | GPIO26 (D26) | Output | On when Wi-Fi connected |
+| Blue LED (power) | 3.3V + GND only | — | Hardware power indicator (no GPIO) |
 | Optional reset button | GPIO0 / BOOT | Input (pull-up) | Hold for safety reset when safe |
 
 ## Detailed Wiring
@@ -68,15 +68,17 @@
 ### Buzzer
 | Buzzer Pin | Connects To |
 |------------|-------------|
-| + / Signal | GPIO25 |
+| + / Signal | GPIO19 (D19) |
 | − / GND | GND |
 
 ### Status LEDs
-| LED | Anode (via 220 Ω) | Cathode |
-|-----|-------------------|---------|
-| Blue | GPIO26 | GND |
-| Yellow | GPIO14 | GND |
-| Red | GPIO12 | GND |
+| LED | Meaning | Anode (via 220 Ω) | Cathode |
+|-----|---------|-------------------|---------|
+| Blue | Power | 3.3V | GND |
+| Green | Wi-Fi connected | GPIO26 (D26) | GND |
+| Red | Alarm / event | GPIO25 (D25) | GND |
+
+> Blue LED is not controlled by code: wire `3.3V → 220Ω → blue LED → GND` so it lights whenever the board is powered.
 
 ## Bill of Materials (Suggested)
 
