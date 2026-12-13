@@ -67,17 +67,21 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 #define BUZZER_ACTIVE_HIGH 1
 #define BUZZER_TONE_HZ 2700
 
-#define MQ2_WARN_THRESHOLD 1800
-#define MQ2_ALARM_THRESHOLD 2500
-#define MQ6_WARN_THRESHOLD 1800
-#define MQ6_ALARM_THRESHOLD 2500
+// MQ-2 ≈ smoke / LPG / CO mix · MQ-6 ≈ LPG/propane (relative ADC, not ppm)
+// Idle after warm-up is often ~200–1200. Raise/lower to match your modules.
+#define MQ2_WARN_THRESHOLD 1400
+#define MQ2_ALARM_THRESHOLD 2200
+#define MQ6_WARN_THRESHOLD 1400
+#define MQ6_ALARM_THRESHOLD 2200
 
-#define SENSOR_WARMUP_MS 60000UL
-#define SAMPLE_INTERVAL_MS 500UL
-#define PUBLISH_INTERVAL_MS 2000UL
+#define SENSOR_WARMUP_MS 30000UL
+#define SAMPLE_INTERVAL_MS 400UL
+#define PUBLISH_INTERVAL_MS 2000UL   // live dashboard refresh every 2 seconds
 #define HEARTBEAT_MS 10000UL
 #define BUZZER_DURATION_MS 5000UL
 #define MQTT_RETRY_MS 8000UL
+// After hazard is gone, stay safe this long → clear RED and resume NORMAL
+#define CLEAR_SAFE_MS 8000UL
 
 // Wide angles so the demo knob clearly moves CLOSED ↔ OPEN
 // If your arm is reversed, swap these two numbers.
@@ -131,6 +135,10 @@ bool prevCritical = false;
 
 unsigned long resetBtnPressStart = 0;
 bool resetBtnArmed = false;
+unsigned long safeSinceMs = 0;
+bool smokeHigh = false;
+bool gasHigh = false;
+SafetyCondition prevCondition = COND_WARMUP;
 
 void setupPins();
 void setupServoSafeClosed();
@@ -212,18 +220,16 @@ void loop() {
     lastPublishMs = now;
     publishTelemetry(false);
     // Compact live debug for MQ + flame + LEDs
-    Serial.print(F("MQ2="));
+    Serial.print(F("MQ2(smoke)="));
     Serial.print(mq2Raw);
-    Serial.print(F(" MQ6="));
+    Serial.print(F(" MQ6(gas)="));
     Serial.print(mq6Raw);
-    Serial.print(F(" flameRaw="));
-    Serial.print(flameRaw ? 1 : 0);
-    Serial.print(F(" flame="));
+    Serial.print(F(" fire="));
     Serial.print(flameActive ? 1 : 0);
     Serial.print(F(" cond="));
     Serial.print(conditionToString(condition));
-    Serial.print(F(" wifi="));
-    Serial.print(WiFi.status() == WL_CONNECTED ? 1 : 0);
+    Serial.print(F(" red="));
+    Serial.print(emergencyLatched ? 1 : 0);
     Serial.print(F(" mqtt="));
     Serial.println(mqttClient.connected() ? 1 : 0);
   }
@@ -461,22 +467,24 @@ float normalizeAdc(int raw) {
 }
 
 void sampleSensors() {
-  // Average a few ADC reads — MQ modules are noisy
+  // Stronger average so MQ-2 (smoke) + MQ-6 (gas) stay stable
   long sum2 = 0;
   long sum6 = 0;
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 8; i++) {
     sum2 += analogRead(PIN_MQ2);
     sum6 += analogRead(PIN_MQ6);
     delay(2);
   }
-  mq2Raw = (int)(sum2 / 4);
-  mq6Raw = (int)(sum6 / 4);
-  // Relative ADC always usable for demo graphs (0 is valid “clean air / cold”)
+  mq2Raw = (int)(sum2 / 8);
+  mq6Raw = (int)(sum6 / 8);
   mq2Valid = true;
   mq6Valid = true;
   mq2Level = normalizeAdc(mq2Raw);
   mq6Level = normalizeAdc(mq6Raw);
   sensorFault = false;
+
+  smokeHigh = mq2Raw >= MQ2_ALARM_THRESHOLD;
+  gasHigh = mq6Raw >= MQ6_ALARM_THRESHOLD;
 
   int flameReading = digitalRead(PIN_FLAME);
 #if FLAME_ACTIVE_LOW
@@ -485,7 +493,6 @@ void sampleSensors() {
   flameRaw = (flameReading == HIGH);
 #endif
 
-  // Debounce flame so a floating / noisy DO does not keep RED on forever
   if (flameRaw) {
     if (flameHitCount < 255) flameHitCount++;
   } else {
@@ -498,103 +505,152 @@ bool inWarmup() {
   return (millis() - bootMs) < SENSOR_WARMUP_MS;
 }
 
+bool environmentIsSafe() {
+  if (sensorFault) return false;
+  if (flameActive) return false;
+  if (mq2Raw >= MQ2_WARN_THRESHOLD) return false;
+  if (mq6Raw >= MQ6_WARN_THRESHOLD) return false;
+  return true;
+}
+
+void clearEmergencyToNormal(const char* why) {
+  emergencyLatched = false;
+  gasLeakActive = false;
+  warningActive = false;
+  smokeHigh = false;
+  gasHigh = false;
+  condition = COND_NORMAL;
+  buzzerStop();
+  prevCritical = false;
+  digitalWrite(PIN_LED_RED, LOW);
+  safeSinceMs = 0;
+  Serial.print(F("CLEARED → NORMAL — "));
+  Serial.println(why);
+  publishAlarm("CLEAR", "INFO", why);
+  publishTelemetry(true);
+}
+
 void evaluateSafety() {
   if (inWarmup()) {
     condition = COND_WARMUP;
     warningActive = false;
     gasLeakActive = false;
+    safeSinceMs = 0;
+    // Still react to real fire during warm-up
     if (flameActive) {
       condition = COND_FIRE;
       emergencyLatched = true;
-      gasLeakActive = false;
-      warningActive = false;
       forceServoClosed("FIRE during warm-up");
       publishAlarm("FIRE", "CRITICAL", "Flame detected during warm-up");
     }
     return;
   }
 
-  if (sensorFault) {
-    condition = COND_SENSOR_FAULT;
-    warningActive = true;
-    forceServoClosed("sensor fault precaution");
-    return;
-  }
+  const bool smokeWarn = mq2Raw >= MQ2_WARN_THRESHOLD;
+  const bool gasWarn = mq6Raw >= MQ6_WARN_THRESHOLD;
+  const bool smokeAlarm = mq2Raw >= MQ2_ALARM_THRESHOLD;
+  const bool gasAlarm = mq6Raw >= MQ6_ALARM_THRESHOLD;
+  const bool anyWarn = smokeWarn || gasWarn;
+  const bool anyGasCritical = smokeAlarm || gasAlarm;
 
-  bool gasWarn = (mq2Raw >= MQ2_WARN_THRESHOLD) || (mq6Raw >= MQ6_WARN_THRESHOLD);
-  bool gasAlarm = (mq2Raw >= MQ2_ALARM_THRESHOLD) || (mq6Raw >= MQ6_ALARM_THRESHOLD);
-
+  // --- FIRE (highest priority) ---
   if (flameActive) {
+    safeSinceMs = 0;
     if (!emergencyLatched || condition != COND_FIRE) {
-      publishAlarm("FIRE", "CRITICAL", "Flame detected — critical alarm");
+      publishAlarm("FIRE", "CRITICAL", "Flame / fire detected — servo CLOSED");
     }
     condition = COND_FIRE;
     emergencyLatched = true;
-    gasLeakActive = gasAlarm;
+    gasLeakActive = anyGasCritical;
     warningActive = false;
-    forceServoClosed("FIRE detected");
+    forceServoClosed("FIRE high");
     return;
   }
 
-  if (gasAlarm) {
+  // --- HIGH smoke (MQ2) and/or HIGH LPG/gas (MQ6) ---
+  if (anyGasCritical) {
+    safeSinceMs = 0;
+    char msg[120];
+    snprintf(
+        msg,
+        sizeof(msg),
+        "High risk MQ2(smoke)=%d MQ6(gas)=%d — servo CLOSED",
+        mq2Raw,
+        mq6Raw
+    );
     if (!emergencyLatched || condition != COND_GAS_LEAK) {
-      publishAlarm("GAS_LEAK", "CRITICAL",
-                   "LPG/smoke relative threshold exceeded (not certified ppm)");
+      publishAlarm("GAS_LEAK", "CRITICAL", msg);
     }
     condition = COND_GAS_LEAK;
     emergencyLatched = true;
     gasLeakActive = true;
     warningActive = false;
-    forceServoClosed("GAS_LEAK threshold");
+    forceServoClosed(smokeAlarm && gasAlarm ? "smoke+gas HIGH" : (smokeAlarm ? "smoke HIGH" : "gas HIGH"));
     return;
   }
 
+  // --- Hazard gone: wait CLEAR_SAFE_MS then RED off + normal operation ---
   if (emergencyLatched) {
-    // Stay closed forever until SAFETY_RESET — never auto-reopen
-    if (servoPosition != SERVO_CLOSED) {
-      forceServoClosed("emergency still latched");
-    }
-    if (condition != COND_FIRE && condition != COND_GAS_LEAK) {
+    if (environmentIsSafe()) {
+      if (safeSinceMs == 0) safeSinceMs = millis();
+      if (millis() - safeSinceMs >= CLEAR_SAFE_MS) {
+        // Hazard no longer detected → stop red, resume normal monitoring
+        clearEmergencyToNormal("sensors safe — no fire/gas/smoke");
+        if (operatingMode == MODE_AUTOMATIC) {
+          forceServoClosed("AUTOMATIC remains CLOSED after clear");
+        }
+        return;
+      }
+      // Still waiting — keep closed + red while clearing timer runs
       condition = COND_GAS_LEAK;
+      if (servoPosition != SERVO_CLOSED) forceServoClosed("waiting clear timer");
+      return;
     }
+    // Not safe yet — keep emergency
+    safeSinceMs = 0;
+    if (servoPosition != SERVO_CLOSED) forceServoClosed("emergency still active");
+    condition = COND_GAS_LEAK;
     gasLeakActive = true;
     return;
   }
 
-  if (gasWarn) {
+  // --- Warning band (elevated but not critical) ---
+  if (anyWarn) {
+    safeSinceMs = 0;
     condition = COND_WARNING;
     warningActive = true;
     gasLeakActive = false;
     if (operatingMode == MODE_AUTOMATIC) {
-      forceServoClosed("WARNING in AUTOMATIC");
+      forceServoClosed("WARNING smoke/gas rising");
     }
     return;
   }
 
+  // --- Normal ---
+  safeSinceMs = 0;
   condition = COND_NORMAL;
   warningActive = false;
   gasLeakActive = false;
-
   if (operatingMode == MODE_AUTOMATIC && servoPosition != SERVO_CLOSED) {
     forceServoClosed("AUTOMATIC idle safe");
   }
 }
 
 void applyActuators() {
-  // GREEN : Wi‑Fi connected
-  // RED   : critical (FIRE / GAS_LEAK / latch)
-  // BUZZER: loud 5s beep pattern when critical *starts*
-  // SERVO : already forced CLOSED in evaluateSafety on alarm
+  // GREEN : Wi‑Fi
+  // RED   : only while critical (fire / high gas-smoke). Turns OFF after auto-clear or reset.
+  // BUZZER: 5s beep when critical starts
+  // SERVO : CLOSED on any critical / warning (auto)
   bool critical =
       emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK;
 
   digitalWrite(PIN_LED_GREEN, WiFi.status() == WL_CONNECTED ? HIGH : LOW);
   digitalWrite(PIN_LED_RED, critical ? HIGH : LOW);
 
-  // Rising edge → start buzzer + reinforce servo CLOSED
   if (critical && !prevCritical) {
     forceServoClosed("critical alarm started");
     buzzerStartAlarm();
+    publishTelemetry(true);
   }
 
   if (!critical) {
@@ -603,17 +659,21 @@ void applyActuators() {
     unsigned long elapsed = millis() - buzzerStartMs;
     if (elapsed >= BUZZER_DURATION_MS) {
       buzzerStop();
-      Serial.println(F("BUZZER OFF (5s done) — RED stays on until reset"));
+      Serial.println(F("BUZZER OFF (5s). RED on until air is safe again."));
     } else {
-      // Clear beep-beep pattern (works for active buzzers)
       unsigned long phase = elapsed % 500UL;
       buzzerWrite(phase < 280UL);
     }
   }
 
-  // Keep holding CLOSED while critical (in case of brown-out / load)
   if (critical && servoPosition != SERVO_CLOSED) {
     forceServoClosed("hold closed while critical");
+  }
+
+  // Push live snapshot immediately when condition changes
+  if (condition != prevCondition) {
+    prevCondition = condition;
+    publishTelemetry(true);
   }
 
   prevCritical = critical;
@@ -621,10 +681,7 @@ void applyActuators() {
 
 bool sensorsAreSafeForReset() {
   if (inWarmup()) return false;
-  if (sensorFault) return false;
-  if (flameActive) return false;
-  if (mq2Raw >= MQ2_WARN_THRESHOLD || mq6Raw >= MQ6_WARN_THRESHOLD) return false;
-  return true;
+  return environmentIsSafe();
 }
 
 void handleLocalResetButton() {
@@ -749,23 +806,27 @@ void publishTelemetry(bool force) {
   unsigned long ts = millis() / 1000UL;
 
   {
-    StaticJsonDocument<192> doc;
+    StaticJsonDocument<220> doc;
     doc["raw"] = mq2Raw;
     doc["level"] = mq2Level;
     doc["valid"] = mq2Valid;
+    doc["high"] = smokeHigh;
+    doc["role"] = "smoke";
     doc["unit"] = "adc_relative";
-    doc["note"] = "Not certified gas concentration";
+    doc["note"] = "MQ-2 smoke/LPG relative — not certified ppm";
     doc["ts"] = ts;
     publishJson(TOPIC_MQ2, doc, false);
   }
 
   {
-    StaticJsonDocument<192> doc;
+    StaticJsonDocument<220> doc;
     doc["raw"] = mq6Raw;
     doc["level"] = mq6Level;
     doc["valid"] = mq6Valid;
+    doc["high"] = gasHigh;
+    doc["role"] = "lpg_gas";
     doc["unit"] = "adc_relative";
-    doc["note"] = "Not certified gas concentration";
+    doc["note"] = "MQ-6 LPG/propane relative — not certified ppm";
     doc["ts"] = ts;
     publishJson(TOPIC_MQ6, doc, false);
   }
@@ -773,14 +834,18 @@ void publishTelemetry(bool force) {
   {
     StaticJsonDocument<128> doc;
     doc["detected"] = flameActive;
+    doc["high"] = flameActive;
+    doc["role"] = "fire";
     doc["ts"] = ts;
     publishJson(TOPIC_FLAME, doc, false);
   }
 
   {
-    StaticJsonDocument<320> doc;
+    StaticJsonDocument<384> doc;
     doc["condition"] = conditionToString(condition);
     doc["gasLeak"] = gasLeakActive || condition == COND_GAS_LEAK;
+    doc["smokeHigh"] = smokeHigh;
+    doc["gasHigh"] = gasHigh;
     doc["flame"] = flameActive;
     doc["warning"] = warningActive;
     doc["emergency"] = emergencyLatched;
@@ -788,6 +853,7 @@ void publishTelemetry(bool force) {
     doc["warmup"] = inWarmup();
     doc["mode"] = modeToString(operatingMode);
     doc["servo"] = servoToString(servoPosition);
+    doc["publishMs"] = PUBLISH_INTERVAL_MS;
     doc["ts"] = ts;
     publishJson(TOPIC_STATUS, doc, true);
   }
@@ -834,7 +900,7 @@ void publishDeviceHeartbeat() {
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeSec"] = (millis() - bootMs) / 1000UL;
   doc["warmup"] = inWarmup();
-  doc["firmware"] = "1.3.0-actuators";
+  doc["firmware"] = "1.4.0-live2s-clear";
   doc["ts"] = millis() / 1000UL;
   publishJson(TOPIC_DEVICE, doc, true);
 }
