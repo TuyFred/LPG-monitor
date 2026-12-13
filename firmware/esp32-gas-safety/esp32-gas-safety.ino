@@ -10,14 +10,13 @@
  * Libraries (Arduino Library Manager):
  * - PubSubClient by Nick O'Leary
  * - ArduinoJson by Benoit Blanchon
- * - ESP32Servo
  *
+ * Servo uses native ESP32 LEDC (no ESP32Servo) — works with Arduino-ESP32 3.x.
  * Open this FOLDER in Arduino IDE, select ESP32 board, upload to COM port.
  */
 
 #include <WiFi.h>
 #include <PubSubClient.h>
-#include <ESP32Servo.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
 
@@ -87,12 +86,16 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 // After hazard is gone, stay safe this long → clear RED and resume NORMAL
 #define CLEAR_SAFE_MS 8000UL
 
-// Wide angles so the demo knob clearly moves CLOSED ↔ OPEN
-// If your arm is reversed, swap these two numbers.
+// Demo servo on GPIO18 via LEDC @ 50 Hz (SG90-compatible pulse widths)
+// If motion is reversed, set SERVO_REVERSE 1
+#define SERVO_REVERSE 0
 #define SERVO_ANGLE_CLOSED 0
 #define SERVO_ANGLE_OPEN 180
-#define SERVO_US_CLOSED 500
-#define SERVO_US_OPEN 2400
+#define SERVO_US_CLOSED 1000
+#define SERVO_US_OPEN 2000
+#define SERVO_PWM_HZ 50
+#define SERVO_LEDC_RES 14
+#define SERVO_PERIOD_US 20000UL
 
 // AUTO: servo OPEN while safe → CLOSED on detect → OPEN again when clear
 // MANUAL: servo moves ONLY from dashboard Open/Close (no auto move)
@@ -108,8 +111,8 @@ enum SafetyCondition {
 };
 enum ServoPosition { SERVO_CLOSED = 0, SERVO_OPEN = 1 };
 
-Servo demoServo;
 WiFiClient wifiPlain;
+bool servoPwmReady = false;
 PubSubClient mqttClient(wifiPlain);
 Preferences prefs;
 
@@ -428,34 +431,32 @@ void buzzerStartAlarm() {
 }
 
 void ensureServoAttached() {
-  // Re-claim GPIO18 after buzzer LEDC ops (Core 3.x can steal PWM resources)
-  if (demoServo.attached()) {
-    demoServo.detach();
-    delay(5);
-  }
-  ESP32PWM::allocateTimer(0);
-  ESP32PWM::allocateTimer(1);
-  ESP32PWM::allocateTimer(2);
-  demoServo.setPeriodHertz(50);
-  demoServo.attach(PIN_SERVO, SERVO_US_CLOSED, SERVO_US_OPEN);
+  // Native LEDC @ 50 Hz on GPIO18 (reliable on Arduino-ESP32 3.x)
+  ledcAttach(PIN_SERVO, SERVO_PWM_HZ, SERVO_LEDC_RES);
+  servoPwmReady = true;
+}
+
+void writeServoUs(int us) {
+  if (!servoPwmReady) ensureServoAttached();
+  if (us < 500) us = 500;
+  if (us > 2500) us = 2500;
+  const uint32_t maxDuty = (1UL << SERVO_LEDC_RES) - 1UL;
+  uint32_t duty = (uint32_t)(((uint64_t)us * maxDuty) / SERVO_PERIOD_US);
+  ledcWrite(PIN_SERVO, duty);
 }
 
 void writeServoAngle(int angle) {
-  if (!demoServo.attached()) {
-    ensureServoAttached();
-  }
-  if (angle <= SERVO_ANGLE_CLOSED) {
-    demoServo.writeMicroseconds(SERVO_US_CLOSED);
-    demoServo.write(SERVO_ANGLE_CLOSED);
-  } else if (angle >= SERVO_ANGLE_OPEN) {
-    demoServo.writeMicroseconds(SERVO_US_OPEN);
-    demoServo.write(SERVO_ANGLE_OPEN);
-  } else {
-    demoServo.write(angle);
-  }
+  if (angle < 0) angle = 0;
+  if (angle > 180) angle = 180;
+#if SERVO_REVERSE
+  angle = 180 - angle;
+#endif
+  int us = SERVO_US_CLOSED + (int)((long)(SERVO_US_OPEN - SERVO_US_CLOSED) * angle / 180L);
+  writeServoUs(us);
 }
 
 void setupServoSafeClosed() {
+  pinMode(PIN_SERVO, OUTPUT);
   ensureServoAttached();
   forceServoClosed("boot safe default");
 }
@@ -464,23 +465,23 @@ void setDemoServo(ServoPosition pos) {
   ensureServoAttached();
   servoPosition = pos;
   int angle = (pos == SERVO_OPEN) ? SERVO_ANGLE_OPEN : SERVO_ANGLE_CLOSED;
+  int us = (pos == SERVO_OPEN) ? SERVO_US_OPEN : SERVO_US_CLOSED;
   writeServoAngle(angle);
-  delay(50);
+  delay(80);
   writeServoAngle(angle);
   Serial.print(F("SERVO -> "));
   Serial.print(servoToString(pos));
-  Serial.print(F(" (angle "));
+  Serial.print(F(" angle="));
   Serial.print(angle);
-  Serial.println(F(")"));
+  Serial.print(F(" us="));
+  Serial.println(us);
 }
 
 void forceServoClosed(const char* reason) {
   ensureServoAttached();
   servoPosition = SERVO_CLOSED;
   writeServoAngle(SERVO_ANGLE_CLOSED);
-  delay(60);
-  writeServoAngle(SERVO_ANGLE_CLOSED);
-  delay(60);
+  delay(80);
   writeServoAngle(SERVO_ANGLE_CLOSED);
   Serial.print(F("SERVO FORCED CLOSED — "));
   Serial.println(reason);
@@ -488,12 +489,10 @@ void forceServoClosed(const char* reason) {
 
 void openServoIfAutoSafe(const char* reason) {
   if (operatingMode != MODE_AUTOMATIC) return;
-  // Use confirmed flame only — raw pin noise must not block OPEN
   if (emergencyLatched || flameActive) return;
   if (condition == COND_FIRE || condition == COND_GAS_LEAK || condition == COND_WARNING) return;
   if (inWarmup()) return;
   if (servoPosition == SERVO_OPEN) {
-    // Refresh pulse so arm stays open under load
     writeServoAngle(SERVO_ANGLE_OPEN);
     return;
   }
@@ -503,7 +502,6 @@ void openServoIfAutoSafe(const char* reason) {
 }
 
 void closeServoOnDetect(const char* reason) {
-  // AUTO only — Manual waits for dashboard Open/Close
   if (operatingMode != MODE_AUTOMATIC) return;
   if (servoPosition != SERVO_CLOSED) {
     forceServoClosed(reason);
@@ -516,18 +514,23 @@ void actuatorSelfTest() {
   Serial.println(F("Self-test: buzzer..."));
   digitalWrite(PIN_LED_RED, HIGH);
   buzzerToneAt((uint16_t)buzzerToneHz);
-  delay(300);
+  delay(250);
   buzzerToneAt(0);
   digitalWrite(PIN_LED_RED, LOW);
 
-  Serial.println(F("Self-test: servo CLOSED → OPEN → CLOSED"));
+  Serial.println(F("Self-test: servo sweep CLOSED → OPEN → CLOSED"));
   ensureServoAttached();
-  writeServoAngle(SERVO_ANGLE_CLOSED);
-  delay(500);
-  setDemoServo(SERVO_OPEN);
-  delay(900);
+  for (int a = 0; a <= 180; a += 30) {
+    writeServoAngle(a);
+    delay(120);
+  }
+  delay(400);
+  for (int a = 180; a >= 0; a -= 30) {
+    writeServoAngle(a);
+    delay(120);
+  }
   forceServoClosed("self-test done");
-  Serial.println(F("Watch horn: must move OPEN then CLOSED. Signal=GPIO18, VCC=5V, common GND."));
+  Serial.println(F("Servo: SIG=GPIO18, VCC=5V (external), GND common with ESP32."));
 }
 
 void buildMqttClientId() {
@@ -1032,23 +1035,21 @@ void processCommand(const String& json) {
   }
 
   if (act == "SERVO_CLOSE" || act == "SERVO_OPEN") {
+    // Dashboard Open/Close always allowed (Manual preferred; Auto may re-move on detect)
     if (operatingMode != MODE_MANUAL) {
-      Serial.println(F("Servo move rejected — switch to MANUAL mode."));
-      publishAlarm("COMMAND_REJECTED", "WARNING", "OPEN/CLOSE only in MANUAL mode");
-      return;
+      Serial.println(F("Note: Open/Close while AUTO — detect can move servo again"));
     }
 
     if (act == "SERVO_CLOSE") {
       ensureServoAttached();
-      forceServoClosed("manual CLOSE");
+      forceServoClosed("dashboard CLOSE");
       publishTelemetry(true);
       return;
     }
 
-    // Manual mode: operator fully controls Open (demo servo only)
     ensureServoAttached();
     setDemoServo(SERVO_OPEN);
-    Serial.println(F("SERVO_OPEN (manual)"));
+    Serial.println(F("SERVO_OPEN (dashboard)"));
     publishTelemetry(true);
     return;
   }

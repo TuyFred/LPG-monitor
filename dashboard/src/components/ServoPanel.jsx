@@ -15,9 +15,9 @@ export default function ServoPanel({ state, sendCommand }) {
   const mqttOk = state.mqttConnected;
   const online = state.systemOnline && state.device?.online;
 
-  // Open / Close ONLY in Manual — Auto moves the servo by itself
-  const canOpen = isManual;
-  const canClose = isManual;
+  // Dashboard can always Open/Close; Auto still moves on detect when in Auto
+  const canOpen = true;
+  const canClose = true;
 
   return (
     <section className="glass panel control-compact">

@@ -118,25 +118,6 @@ function processCommand(mqttPublish, body = {}) {
     return result;
   }
 
-  // Open and Close are Manual-only (Auto mode moves servo by itself)
-  if ((action === 'SERVO_OPEN' || action === 'SERVO_CLOSE') &&
-      stateService.state.mode !== 'MANUAL') {
-    const result = {
-      accepted: false,
-      reason: 'Switch to Manual mode to use Open/Close',
-      action,
-      requestId,
-    };
-    historyService.insertCommand({
-      action,
-      source,
-      accepted: false,
-      reason: result.reason,
-      payload: body,
-    });
-    return result;
-  }
-
   // SAFETY_RESET: only hard-block if flame is actively detected right now.
   // Latched gasLeak/emergency flags must NOT block Reset — ESP32 verifies MQ levels.
   if (action === 'SAFETY_RESET') {
