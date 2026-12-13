@@ -51,7 +51,8 @@ export default function App() {
   if (checking) {
     return (
       <div className="login-screen">
-        <div className="login-card glass login-loading">Loading…</div>
+        <div className="login-aura" aria-hidden="true" />
+        <div className="login-panel login-loading">Loading…</div>
       </div>
     );
   }
