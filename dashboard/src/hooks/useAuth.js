@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { getApiBase } from '../config';
 
-const API_URL = import.meta.env.VITE_API_URL || window.location.origin;
 const TOKEN_KEY = 'lpg_auth_token';
 const USER_KEY = 'lpg_auth_user';
 
@@ -22,8 +22,14 @@ export function useAuth() {
       return;
     }
 
+    const api = getApiBase();
+    if (!api) {
+      setChecking(false);
+      return;
+    }
+
     let cancelled = false;
-    fetch(`${API_URL}/api/auth/me`, {
+    fetch(`${api}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then(async (r) => {
@@ -53,14 +59,37 @@ export function useAuth() {
 
   const login = useCallback(async (email, password) => {
     setError('');
-    const res = await fetch(`${API_URL}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
+    const api = getApiBase();
+    if (!api) {
+      const msg =
+        'Backend URL missing. On Vercel set VITE_API_URL and VITE_SOCKET_URL to your Node API (Railway/Render), then redeploy.';
+      setError(msg);
+      throw new Error(msg);
+    }
+
+    let res;
+    try {
+      res = await fetch(`${api}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+    } catch {
+      const msg = `Cannot reach backend at ${api}`;
+      setError(msg);
+      throw new Error(msg);
+    }
+
+    if (res.status === 405) {
+      const msg =
+        '405 from host — login hit the static site, not the API. Set VITE_API_URL to your backend and redeploy.';
+      setError(msg);
+      throw new Error(msg);
+    }
+
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.token) {
-      const msg = data.error || 'Login failed';
+      const msg = data.error || `Login failed (${res.status})`;
       setError(msg);
       throw new Error(msg);
     }

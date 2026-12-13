@@ -659,6 +659,19 @@ td.mono { font-family: var(--mono); }
   font-weight: 700;
 }
 
+.login-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.login-hint code {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+}
+
 .topbar-left,
 .topbar-right {
   display: flex;

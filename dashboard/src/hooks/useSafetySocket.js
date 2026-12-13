@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
-const API_URL = import.meta.env.VITE_API_URL || window.location.origin;
+import { getApiBase, getSocketBase } from '../config';
 
 const emptyState = {
   systemOnline: false,
@@ -119,6 +117,13 @@ export function useSafetySocket(token = '') {
 
     if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().catch(() => {});
+    }
+
+    const API_URL = getApiBase();
+    const SOCKET_URL = getSocketBase();
+    if (!API_URL || !SOCKET_URL) {
+      setConnected(false);
+      return undefined;
     }
 
     const socket = io(SOCKET_URL, {
@@ -244,6 +249,11 @@ export function useSafetySocket(token = '') {
       const socket = socketRef.current;
       if (socket && socket.connected) {
         socket.emit('command', body);
+        return;
+      }
+      const API_URL = getApiBase();
+      if (!API_URL) {
+        pushToast('Backend URL missing', 'danger');
         return;
       }
       fetch(`${API_URL}/api/command`, {

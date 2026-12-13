@@ -62,6 +62,10 @@ export default function LoginPage({ onLogin, error, setError }) {
         <button type="submit" className="btn primary login-submit" disabled={loading}>
           {loading ? 'Signing in…' : 'Login'}
         </button>
+
+        <p className="login-hint">
+          Vercel needs <code>VITE_API_URL</code> pointing to your Node backend.
+        </p>
       </form>
     </div>
   );

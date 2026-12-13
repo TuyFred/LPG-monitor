@@ -24,8 +24,18 @@ Vercel cannot run this project's Socket.IO + MQTT backend reliably. Deploy the *
 | `VITE_SOCKET_URL` | `https://your-backend.onrender.com` |
 
 5. Redeploy (use latest `main`, not an old commit).
+6. **Required:** without `VITE_API_URL`, login POSTs to the Vercel site and returns **405**.
 
 Login will call `VITE_API_URL/api/auth/login`.
+
+Example Vercel env:
+
+```text
+VITE_API_URL=https://lpg-monitor-api.onrender.com
+VITE_SOCKET_URL=https://lpg-monitor-api.onrender.com
+```
+
+Then **Redeploy** so Vite embeds those values in the build.
 
 ---
 
