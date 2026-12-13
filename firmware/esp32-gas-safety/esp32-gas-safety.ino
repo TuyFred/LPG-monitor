@@ -1,31 +1,77 @@
 /**
  * Smart IoT Gas Leakage Detection and Fire Prevention System
- * ESP32 firmware — local safety first, MQTT telemetry second.
+ * ESP32 — single-file sketch (no config.h).
  *
  * SAFETY:
- * - Servo controls a DEMONSTRATION regulator model only.
- * - Never connect this servo to a live LPG regulator/valve.
- * - MQ ADC values are relative indicators, not certified ppm.
- * - Emergency logic runs locally even if Wi-Fi/MQTT are down.
+ * - Servo is DEMO regulator model only — never a live LPG valve.
+ * - MQ ADC values are relative, not certified ppm.
+ * - Local emergency logic runs even if Wi-Fi/MQTT are down.
  *
  * Libraries (Arduino Library Manager):
  * - PubSubClient by Nick O'Leary
  * - ArduinoJson by Benoit Blanchon
- * - ESP32Servo (or ServoESP32) matching your board package
+ * - ESP32Servo
  *
- * Open this FOLDER in Arduino IDE (must include config.h).
+ * Open this FOLDER in Arduino IDE, select ESP32 board, upload to COM port.
  */
 
 #include <WiFi.h>
-#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <ESP32Servo.h>
 #include <ArduinoJson.h>
-#include "config.h"
 
 // -----------------------------------------------------------------------------
-// Types
+// USER CONFIGURATION
+// MQTT: public EMQX — anonymous (no username / password)
 // -----------------------------------------------------------------------------
+const char* WIFI_SSID = "net";
+const char* WIFI_PASSWORD = "1234567890";
+
+const char* MQTT_BROKER = "broker.emqx.io";
+const uint16_t MQTT_PORT = 1883;
+const char* MQTT_CLIENT_ID = "esp32-gas-safety-demo-01";
+
+// Must match backend topics (gas-safety/esp32-01/...)
+const char* TOPIC_MQ2 = "gas-safety/esp32-01/mq2";
+const char* TOPIC_MQ6 = "gas-safety/esp32-01/mq6";
+const char* TOPIC_FLAME = "gas-safety/esp32-01/flame";
+const char* TOPIC_STATUS = "gas-safety/esp32-01/status";
+const char* TOPIC_SERVO = "gas-safety/esp32-01/servo";
+const char* TOPIC_MODE = "gas-safety/esp32-01/mode";
+const char* TOPIC_ALARM = "gas-safety/esp32-01/alarm";
+const char* TOPIC_DEVICE = "gas-safety/esp32-01/device";
+const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
+
+// Pins
+#define PIN_MQ2 34
+#define PIN_MQ6 35
+#define PIN_FLAME 27
+#define PIN_SERVO 18
+#define PIN_BUZZER 19
+#define PIN_LED_GREEN 26
+#define PIN_LED_RED 25
+// Optional: hold GPIO23 to GND ~2s for SAFETY_RESET when safe
+#define PIN_RESET_BTN 23
+// Blue LED: wire to 3.3V / GND only (no GPIO)
+
+#define FLAME_ACTIVE_LOW 1
+
+#define MQ2_WARN_THRESHOLD 1800
+#define MQ2_ALARM_THRESHOLD 2500
+#define MQ6_WARN_THRESHOLD 1800
+#define MQ6_ALARM_THRESHOLD 2500
+#define MQ_ADC_MIN_VALID 1
+#define MQ_ADC_MAX_VALID 4094
+
+#define SENSOR_WARMUP_MS 60000UL
+#define SAMPLE_INTERVAL_MS 500UL
+#define PUBLISH_INTERVAL_MS 2000UL
+#define HEARTBEAT_MS 10000UL
+#define BUZZER_DURATION_MS 5000UL
+
+#define SERVO_ANGLE_CLOSED 0
+#define SERVO_ANGLE_OPEN 90
+
 enum OperatingMode { MODE_AUTOMATIC = 0, MODE_MANUAL = 1 };
 enum SafetyCondition {
   COND_WARMUP = 0,
@@ -37,13 +83,9 @@ enum SafetyCondition {
 };
 enum ServoPosition { SERVO_CLOSED = 0, SERVO_OPEN = 1 };
 
-// -----------------------------------------------------------------------------
-// Globals
-// -----------------------------------------------------------------------------
 Servo demoServo;
-WiFiClientSecure wifiSecure;
 WiFiClient wifiPlain;
-PubSubClient mqttClient;
+PubSubClient mqttClient(wifiPlain);
 
 OperatingMode operatingMode = MODE_AUTOMATIC;
 SafetyCondition condition = COND_WARMUP;
@@ -74,9 +116,6 @@ bool prevCritical = false;
 unsigned long resetBtnPressStart = 0;
 bool resetBtnArmed = false;
 
-// -----------------------------------------------------------------------------
-// Forward declarations
-// -----------------------------------------------------------------------------
 void setupPins();
 void setupServoSafeClosed();
 void setupWiFi();
@@ -93,13 +132,11 @@ void publishDeviceHeartbeat();
 void setDemoServo(ServoPosition pos);
 void processCommand(const String& json);
 bool sensorsAreSafeForReset();
+bool inWarmup();
 const char* conditionToString(SafetyCondition c);
 const char* modeToString(OperatingMode m);
 const char* servoToString(ServoPosition p);
 
-// -----------------------------------------------------------------------------
-// Setup
-// -----------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
   delay(500);
@@ -109,10 +146,8 @@ void setup() {
 
   bootMs = millis();
   setupPins();
-  setupServoSafeClosed();  // Safe default on startup / power restore
+  setupServoSafeClosed();
 
-  // Green = Wi-Fi later; red/buzzer off at boot
-  // Blue power LED is wired to 3.3V/GND only (no GPIO)
   digitalWrite(PIN_LED_GREEN, LOW);
   digitalWrite(PIN_LED_RED, LOW);
   digitalWrite(PIN_BUZZER, LOW);
@@ -120,14 +155,10 @@ void setup() {
   setupWiFi();
   setupMqtt();
 
-  Serial.println(F("Entering sensor warm-up. Alarms deferred until warm-up ends."));
+  Serial.println(F("Warm-up started. Alarms deferred until warm-up ends."));
 }
 
-// -----------------------------------------------------------------------------
-// Loop — local safety always runs; MQTT is best-effort
-// -----------------------------------------------------------------------------
 void loop() {
-  // Maintain network (non-blocking style reconnects)
   if (WiFi.status() != WL_CONNECTED) {
     static unsigned long lastWifiAttempt = 0;
     if (millis() - lastWifiAttempt > 10000UL) {
@@ -165,9 +196,6 @@ void loop() {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Hardware setup
-// -----------------------------------------------------------------------------
 void setupPins() {
   pinMode(PIN_MQ2, INPUT);
   pinMode(PIN_MQ6, INPUT);
@@ -197,9 +225,6 @@ void setDemoServo(ServoPosition pos) {
   demoServo.write(angle);
 }
 
-// -----------------------------------------------------------------------------
-// Wi-Fi / MQTT
-// -----------------------------------------------------------------------------
 void setupWiFi() {
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -219,15 +244,10 @@ void setupWiFi() {
 }
 
 void setupMqtt() {
-#if MQTT_USE_TLS
-  wifiSecure.setInsecure();  // Demo convenience; pin CA in production
-  mqttClient.setClient(wifiSecure);
-#else
-  mqttClient.setClient(wifiPlain);
-#endif
-  mqttClient.setServer(MQTT_HOST, MQTT_PORT);
+  mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
   mqttClient.setCallback(mqttCallback);
   mqttClient.setBufferSize(512);
+  mqttClient.setKeepAlive(30);
 }
 
 void reconnectMqtt() {
@@ -237,15 +257,9 @@ void reconnectMqtt() {
 
   if (WiFi.status() != WL_CONNECTED) return;
 
-  Serial.print(F("MQTT connecting... "));
-  bool ok;
-  if (strlen(MQTT_USER) > 0) {
-    ok = mqttClient.connect(MQTT_CLIENT_ID, MQTT_USER, MQTT_PASSWORD);
-  } else {
-    ok = mqttClient.connect(MQTT_CLIENT_ID);
-  }
-
-  if (ok) {
+  Serial.print(F("MQTT connecting (anonymous)... "));
+  // Public EMQX: client ID only — no username/password
+  if (mqttClient.connect(MQTT_CLIENT_ID)) {
     Serial.println(F("OK"));
     mqttConnected = true;
     mqttClient.subscribe(TOPIC_COMMAND, 1);
@@ -274,7 +288,6 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   if (strcmp(topic, TOPIC_COMMAND) == 0) {
     processCommand(msg);
   } else if (strcmp(topic, TOPIC_MODE) == 0) {
-    // Allow plain text mode topic as well as JSON commands
     String upper = msg;
     upper.trim();
     upper.toUpperCase();
@@ -283,22 +296,18 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
     } else if (upper.indexOf("AUTOMATIC") >= 0 || upper.indexOf("AUTO") >= 0) {
       operatingMode = MODE_AUTOMATIC;
       if (!emergencyLatched) {
-        setDemoServo(SERVO_CLOSED);  // Auto prefers closed unless explicitly opened before alarm
+        setDemoServo(SERVO_CLOSED);
       }
     }
     publishTelemetry(true);
   }
 }
 
-// -----------------------------------------------------------------------------
-// Sensors
-// -----------------------------------------------------------------------------
 bool isAdcValid(int raw) {
   return raw >= MQ_ADC_MIN_VALID && raw <= MQ_ADC_MAX_VALID;
 }
 
 float normalizeAdc(int raw) {
-  // Relative 0..1 indicator for dashboard graphs only
   float n = (float)raw / 4095.0f;
   if (n < 0.0f) n = 0.0f;
   if (n > 1.0f) n = 1.0f;
@@ -332,7 +341,6 @@ void evaluateSafety() {
     condition = COND_WARMUP;
     warningActive = false;
     gasLeakActive = false;
-    // Still detect obvious flame during warm-up as critical
     if (flameActive) {
       condition = COND_FIRE;
       emergencyLatched = true;
@@ -347,7 +355,6 @@ void evaluateSafety() {
   if (sensorFault) {
     condition = COND_SENSOR_FAULT;
     warningActive = true;
-    // Do not claim a gas concentration; keep demo servo closed as precaution
     setDemoServo(SERVO_CLOSED);
     return;
   }
@@ -355,7 +362,6 @@ void evaluateSafety() {
   bool gasWarn = (mq2Raw >= MQ2_WARN_THRESHOLD) || (mq6Raw >= MQ6_WARN_THRESHOLD);
   bool gasAlarm = (mq2Raw >= MQ2_ALARM_THRESHOLD) || (mq6Raw >= MQ6_ALARM_THRESHOLD);
 
-  // Flame is always critical
   if (flameActive) {
     if (!emergencyLatched || condition != COND_FIRE) {
       publishAlarm("FIRE", "CRITICAL", "Flame detected — critical alarm");
@@ -381,15 +387,10 @@ void evaluateSafety() {
     return;
   }
 
-  // Emergency latch remains until deliberate SAFETY_RESET while sensors are safe
   if (emergencyLatched) {
-    // Keep closed forever until reset — never auto-reopen
     setDemoServo(SERVO_CLOSED);
     if (condition != COND_FIRE && condition != COND_GAS_LEAK) {
-      // Keep last critical type visually; stay in gas leak state if latched from gas
-      if (condition != COND_GAS_LEAK && condition != COND_FIRE) {
-        condition = COND_GAS_LEAK;
-      }
+      condition = COND_GAS_LEAK;
     }
     gasLeakActive = true;
     return;
@@ -399,7 +400,6 @@ void evaluateSafety() {
     condition = COND_WARNING;
     warningActive = true;
     gasLeakActive = false;
-    // Automatic mode: prefer closed when warning
     if (operatingMode == MODE_AUTOMATIC) {
       setDemoServo(SERVO_CLOSED);
     }
@@ -410,8 +410,6 @@ void evaluateSafety() {
   warningActive = false;
   gasLeakActive = false;
 
-  // AUTOMATIC: always keep servo CLOSED when safe; danger paths already force CLOSED.
-  // MANUAL: leave position alone here (user OPEN/CLOSE), unless emergency above forced CLOSED.
   if (operatingMode == MODE_AUTOMATIC) {
     setDemoServo(SERVO_CLOSED);
   }
@@ -421,13 +419,9 @@ void applyActuators() {
   bool critical = emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK;
   bool event = critical || warningActive || condition == COND_SENSOR_FAULT;
 
-  // Green LED = Wi-Fi connected
   digitalWrite(PIN_LED_GREEN, WiFi.status() == WL_CONNECTED ? HIGH : LOW);
-
-  // Red LED = something happened (alarm / warning / fault)
   digitalWrite(PIN_LED_RED, event ? HIGH : LOW);
 
-  // Buzzer: sound once for 5 seconds when a critical alarm starts, then stop
   if (critical && !prevCritical) {
     buzzerStartMs = millis();
     buzzerActive = true;
@@ -460,7 +454,6 @@ bool sensorsAreSafeForReset() {
 }
 
 void handleLocalResetButton() {
-  // BOOT button (GPIO0): hold ~2s when safe to clear latch
   bool pressed = digitalRead(PIN_RESET_BTN) == LOW;
   if (pressed) {
     if (!resetBtnArmed) {
@@ -482,8 +475,8 @@ void handleLocalResetButton() {
         Serial.println(F("Local SAFETY RESET rejected — conditions not safe."));
       }
       resetBtnArmed = false;
-      // Wait for release
-      while (digitalRead(PIN_RESET_BTN) == LOW) {
+      unsigned long waitStart = millis();
+      while (digitalRead(PIN_RESET_BTN) == LOW && millis() - waitStart < 5000UL) {
         delay(20);
       }
     }
@@ -492,9 +485,6 @@ void handleLocalResetButton() {
   }
 }
 
-// -----------------------------------------------------------------------------
-// Commands from dashboard / backend
-// -----------------------------------------------------------------------------
 void processCommand(const String& json) {
   StaticJsonDocument<384> doc;
   DeserializationError err = deserializeJson(doc, json);
@@ -542,8 +532,6 @@ void processCommand(const String& json) {
   }
 
   if (act == "SERVO_CLOSE" || act == "SERVO_OPEN") {
-    // OPEN/CLOSE buttons only work in MANUAL mode.
-    // AUTOMATIC mode moves the servo itself when sensors detect danger.
     if (operatingMode != MODE_MANUAL) {
       Serial.println(F("Servo move rejected — switch to MANUAL mode."));
       publishAlarm("COMMAND_REJECTED", "WARNING", "OPEN/CLOSE only in MANUAL mode");
@@ -556,7 +544,6 @@ void processCommand(const String& json) {
       return;
     }
 
-    // SERVO_OPEN — never during emergency
     if (emergencyLatched || flameActive || gasLeakActive ||
         condition == COND_FIRE || condition == COND_GAS_LEAK) {
       Serial.println(F("SERVO_OPEN rejected — emergency override active."));
@@ -576,9 +563,6 @@ void processCommand(const String& json) {
   Serial.println(act);
 }
 
-// -----------------------------------------------------------------------------
-// MQTT publish helpers
-// -----------------------------------------------------------------------------
 void publishJson(const char* topic, const JsonDocument& doc, bool retained) {
   if (!mqttClient.connected()) return;
   char buffer[512];
@@ -678,7 +662,7 @@ void publishDeviceHeartbeat() {
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeSec"] = (millis() - bootMs) / 1000UL;
   doc["warmup"] = inWarmup();
-  doc["firmware"] = "1.0.0";
+  doc["firmware"] = "1.1.0-emqx";
   doc["ts"] = millis() / 1000UL;
   publishJson(TOPIC_DEVICE, doc, true);
 }

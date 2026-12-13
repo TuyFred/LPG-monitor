@@ -57,17 +57,21 @@ const config = {
     path.join(__dirname, '..', 'data', 'safety.json'),
   serveDashboard: String(process.env.SERVE_DASHBOARD || 'true').toLowerCase() !== 'false',
   // Login is hardcoded in src/authCredentials.js
-  topics: {
-    mq2: 'home/safety/mq2',
-    mq6: 'home/safety/mq6',
-    flame: 'home/safety/flame',
-    status: 'home/safety/status',
-    alarm: 'home/safety/alarm',
-    mode: 'home/safety/mode',
-    servo: 'home/safety/servo',
-    command: 'home/safety/command',
-    device: 'home/safety/device',
-  },
+  // Must match ESP32 topics (default: public EMQX gas-safety/esp32-01)
+  topics: (() => {
+    const root = (process.env.MQTT_TOPIC_ROOT || 'gas-safety/esp32-01').replace(/\/$/, '');
+    return {
+      mq2: `${root}/mq2`,
+      mq6: `${root}/mq6`,
+      flame: `${root}/flame`,
+      status: `${root}/status`,
+      alarm: `${root}/alarm`,
+      mode: `${root}/mode`,
+      servo: `${root}/servo`,
+      command: `${root}/command`,
+      device: `${root}/device`,
+    };
+  })(),
 };
 
 module.exports = config;
