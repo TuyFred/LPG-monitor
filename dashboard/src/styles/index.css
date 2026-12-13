@@ -1038,21 +1038,68 @@ td.mono { font-family: var(--mono); }
 .notif-empty { color: var(--ink-soft); padding: 12px; text-align: center; }
 
 .install-card {
-  padding: 12px;
+  padding: 10px;
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
 .install-btn { width: 100%; }
 .install-inline .install-btn {
   width: auto;
-  padding: 10px 12px;
-  font-size: 0.82rem;
+  padding: 7px 10px;
+  font-size: 0.75rem;
 }
 .install-hint {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: 0.68rem;
   color: var(--ink-soft);
+  line-height: 1.35;
+}
+
+.ios-install-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.45);
+  display: grid;
+  place-items: end center;
+  padding: 12px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+
+.ios-install-sheet {
+  width: min(400px, 100%);
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid var(--line);
+  border-radius: 18px 18px 14px 14px;
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
+  animation: login-rise 0.3s ease both;
+}
+
+.ios-install-sheet h3 {
+  margin: 0;
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+}
+
+.ios-install-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  font-size: 0.84rem;
+  color: var(--ink);
+  line-height: 1.4;
+}
+
+.ios-share {
+  display: inline-block;
+  padding: 0 4px;
+  font-weight: 700;
+  color: var(--blue);
 }
 
 .pill {

@@ -1,15 +1,25 @@
 import { useEffect, useState } from 'react';
 
+function isIosDevice() {
+  if (typeof navigator === 'undefined') return false;
+  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+}
+
+function isStandalone() {
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true
+  );
+}
+
 export default function InstallApp({ compact = false }) {
   const [deferred, setDeferred] = useState(null);
   const [installed, setInstalled] = useState(false);
-  const [hint, setHint] = useState('');
+  const [showIos, setShowIos] = useState(false);
+  const [ios] = useState(() => isIosDevice());
 
   useEffect(() => {
-    const standalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      window.navigator.standalone === true;
-    if (standalone) setInstalled(true);
+    if (isStandalone()) setInstalled(true);
 
     const onBip = (e) => {
       e.preventDefault();
@@ -18,6 +28,7 @@ export default function InstallApp({ compact = false }) {
     const onInstalled = () => {
       setInstalled(true);
       setDeferred(null);
+      setShowIos(false);
     };
     window.addEventListener('beforeinstallprompt', onBip);
     window.addEventListener('appinstalled', onInstalled);
@@ -35,30 +46,67 @@ export default function InstallApp({ compact = false }) {
       setDeferred(null);
       return;
     }
-
-    const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    if (isIos) {
-      setHint('Share → Add to Home Screen');
-      return;
-    }
-    setHint('Use browser Install / Add to Home Screen');
+    // iPhone / iPad: Safari has no install prompt — show Add to Home Screen steps
+    setShowIos(true);
   };
 
   if (installed) {
     return compact ? null : (
       <div className="install-card glass">
-        <strong>App installed</strong>
+        <strong>App on Home Screen</strong>
       </div>
     );
   }
 
   return (
-    <div className={compact ? 'install-inline' : 'install-card glass'}>
-      {!compact && <strong>Get the app</strong>}
-      <button type="button" className="btn primary install-btn" onClick={install}>
-        {compact ? '⬇ App' : 'Download App'}
-      </button>
-      {hint && <p className="install-hint">{hint}</p>}
-    </div>
+    <>
+      <div className={compact ? 'install-inline' : 'install-card glass'}>
+        {!compact && (
+          <>
+            <strong>Install app</strong>
+            <p className="install-hint">
+              {ios
+                ? 'iPhone: add this site to your Home Screen'
+                : 'Install for quick access like a normal app'}
+            </p>
+          </>
+        )}
+        <button type="button" className="btn primary install-btn" onClick={install}>
+          {compact ? '⬇ App' : ios ? 'Add to iPhone' : 'Download App'}
+        </button>
+      </div>
+
+      {showIos && (
+        <div className="ios-install-overlay" role="dialog" aria-modal="true">
+          <div className="ios-install-sheet">
+            <h3>{ios ? 'Install on iPhone' : 'Install this app'}</h3>
+            {ios ? (
+              <ol className="ios-install-steps">
+                <li>
+                  Tap the <strong>Share</strong> button <span className="ios-share">⎋</span> in Safari
+                </li>
+                <li>
+                  Scroll and tap <strong>Add to Home Screen</strong>
+                </li>
+                <li>
+                  Tap <strong>Add</strong> — open <strong>LPG Monitor</strong> from your Home Screen
+                </li>
+              </ol>
+            ) : (
+              <ol className="ios-install-steps">
+                <li>Open the browser menu (⋮ or Install)</li>
+                <li>Choose <strong>Install app</strong> / <strong>Add to Home Screen</strong></li>
+              </ol>
+            )}
+            <p className="install-hint">
+              Works from the website — no App Store needed. Use Safari on iPhone.
+            </p>
+            <button type="button" className="btn primary" onClick={() => setShowIos(false)}>
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
