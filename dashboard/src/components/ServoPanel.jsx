@@ -122,12 +122,18 @@ export default function ServoPanel({ state, sendCommand }) {
         <button
           type="button"
           className="btn danger btn-sm"
-          title="Clear emergency when sensors are safe"
+          title="Clear emergency latch when air is safe (no flame / high gas)"
           onClick={() => sendCommand('SAFETY_RESET')}
         >
           Reset
         </button>
       </div>
+
+      {emergency && (
+        <p className="cc-lock-note">
+          Emergency on — tap <strong>Reset</strong> when smoke/gas/fire are clear
+        </p>
+      )}
 
       {isAuto && (
         <p className="cc-lock-note">Open / Close → switch to <strong>Manual</strong></p>

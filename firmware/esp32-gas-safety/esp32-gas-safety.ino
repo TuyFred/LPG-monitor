@@ -744,18 +744,22 @@ void processCommand(const String& json) {
 
   if (act == "SAFETY_RESET") {
     if (sensorsAreSafeForReset()) {
-      emergencyLatched = false;
-      gasLeakActive = false;
-      condition = COND_NORMAL;
-      buzzerStop();
-      prevCritical = false;
-      digitalWrite(PIN_LED_RED, LOW);
-      publishAlarm("RESET", "INFO", "Remote safety reset after inspection");
-      publishTelemetry(true);
+      clearEmergencyToNormal("remote SAFETY_RESET");
       Serial.println(F("Remote SAFETY RESET accepted."));
     } else {
-      publishAlarm("RESET_REJECTED", "WARNING", "Reset rejected — unsafe or warm-up");
-      Serial.println(F("Remote SAFETY RESET rejected."));
+      // Still forward clarity to dashboard
+      char why[96];
+      snprintf(
+          why,
+          sizeof(why),
+          "Reset blocked — MQ2=%d MQ6=%d fire=%d warmup=%d",
+          mq2Raw,
+          mq6Raw,
+          flameActive ? 1 : 0,
+          inWarmup() ? 1 : 0
+      );
+      publishAlarm("RESET_REJECTED", "WARNING", why);
+      Serial.println(why);
     }
     return;
   }

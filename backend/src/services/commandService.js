@@ -53,8 +53,14 @@ function applyLocal(action) {
     stateService.state.status.gasLeak = false;
     stateService.state.status.flame = false;
     stateService.state.status.warning = false;
+    stateService.state.status.smokeHigh = false;
+    stateService.state.status.gasHigh = false;
     stateService.state.status.condition = 'NORMAL';
     stateService.state.servo.emergencyOverride = false;
+    stateService.state.sensors.flame = {
+      ...stateService.state.sensors.flame,
+      detected: false,
+    };
   }
 }
 
@@ -129,14 +135,14 @@ function processCommand(mqttPublish, body = {}) {
     return result;
   }
 
-  if (action === 'SAFETY_RESET' && stateService.isEmergencyActive()) {
-    // Allow reset from dashboard when sensors no longer report fire/gas in live state,
-    // but block if flame/gas still active.
-    const st = stateService.state.status;
-    if (st.flame || st.gasLeak) {
+  // SAFETY_RESET: only hard-block if flame is actively detected right now.
+  // Latched gasLeak/emergency flags must NOT block Reset — ESP32 verifies MQ levels.
+  if (action === 'SAFETY_RESET') {
+    const flameNow = Boolean(stateService.state.sensors?.flame?.detected);
+    if (flameNow) {
       const result = {
         accepted: false,
-        reason: 'Sensors still unsafe',
+        reason: 'Flame still detected — Reset blocked',
         action,
         requestId,
       };
@@ -158,6 +164,7 @@ function processCommand(mqttPublish, body = {}) {
     ts: Math.floor(Date.now() / 1000),
   };
 
+  // Always try MQTT first so ESP32 clears its latch
   const published = mqttPublish(config.topics.command, payload, { qos: 1, retain: false });
 
   applyLocal(action);

@@ -90,11 +90,21 @@ function updateStatus(payload) {
     emergency: Boolean(payload.emergency),
     sensorFault: Boolean(payload.sensorFault),
     warmup: Boolean(payload.warmup),
+    smokeHigh: Boolean(payload.smokeHigh),
+    gasHigh: Boolean(payload.gasHigh),
     mode: payload.mode || state.mode,
     servo: payload.servo || state.servo.position,
     ts: payload.ts ?? null,
   };
   if (payload.mode) state.mode = payload.mode;
+  // Keep flame sensor mirror in sync with status for Reset gating
+  if (typeof payload.flame === 'boolean') {
+    state.sensors.flame = {
+      ...state.sensors.flame,
+      detected: payload.flame,
+      ts: payload.ts ?? state.sensors.flame.ts,
+    };
+  }
   touch();
 }
 
