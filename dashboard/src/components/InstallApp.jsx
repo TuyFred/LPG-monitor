@@ -1,8 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
-function isIosDevice() {
-  if (typeof navigator === 'undefined') return false;
-  return /iphone|ipad|ipod/i.test(navigator.userAgent);
+function detectPlatform() {
+  if (typeof navigator === 'undefined') {
+    return { ios: false, android: false, desktop: true, label: 'Desktop' };
+  }
+  const ua = navigator.userAgent || '';
+  const ios = /iphone|ipad|ipod/i.test(ua);
+  const android = /android/i.test(ua);
+  return {
+    ios,
+    android,
+    desktop: !ios && !android,
+    label: ios ? 'iPhone' : android ? 'Android' : 'Desktop',
+  };
 }
 
 function isStandalone() {
@@ -13,23 +23,26 @@ function isStandalone() {
 }
 
 export default function InstallApp({ compact = false }) {
+  const platform = useMemo(() => detectPlatform(), []);
   const [deferred, setDeferred] = useState(null);
   const [installed, setInstalled] = useState(false);
-  const [showIos, setShowIos] = useState(false);
-  const [ios] = useState(() => isIosDevice());
+  const [open, setOpen] = useState(false);
+  const [tab, setTab] = useState(() =>
+    platform.ios ? 'ios' : platform.android ? 'android' : 'android'
+  );
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (isStandalone()) setInstalled(true);
 
-    // Do not call preventDefault() — lets the browser show its install banner.
-    // Still keep the event so our "Install" button can call prompt().
     const onBip = (e) => {
+      // Keep event for our Install button; browser may still show its banner
       setDeferred(e);
     };
     const onInstalled = () => {
       setInstalled(true);
       setDeferred(null);
-      setShowIos(false);
+      setOpen(false);
     };
     window.addEventListener('beforeinstallprompt', onBip);
     window.addEventListener('appinstalled', onInstalled);
@@ -39,25 +52,66 @@ export default function InstallApp({ compact = false }) {
     };
   }, []);
 
-  const install = async () => {
+  const runAndroidInstall = async () => {
     if (deferred && typeof deferred.prompt === 'function') {
+      setBusy(true);
       try {
         deferred.prompt();
         const choice = await deferred.userChoice;
         if (choice.outcome === 'accepted') setInstalled(true);
       } catch {
-        /* ignore */
+        setOpen(true);
+        setTab('android');
+      } finally {
+        setDeferred(null);
+        setBusy(false);
       }
-      setDeferred(null);
       return;
     }
-    setShowIos(true);
+    setTab('android');
+    setOpen(true);
   };
+
+  const onPrimaryClick = () => {
+    if (platform.ios) {
+      setTab('ios');
+      setOpen(true);
+      return;
+    }
+    if (platform.android) {
+      runAndroidInstall();
+      return;
+    }
+    // Desktop: prefer Chrome install prompt, else show both guides
+    if (deferred) runAndroidInstall();
+    else {
+      setTab('android');
+      setOpen(true);
+    }
+  };
+
+  const primaryLabel = compact
+    ? platform.ios
+      ? 'iPhone'
+      : platform.android
+        ? 'Android'
+        : 'Install'
+    : platform.ios
+      ? 'Install on iPhone'
+      : platform.android
+        ? deferred
+          ? 'Install on Android'
+          : 'How to install (Android)'
+        : deferred
+          ? 'Install app'
+          : 'Install guide';
 
   if (installed) {
     return compact ? null : (
-      <div className="install-card glass">
-        <strong>App on Home Screen</strong>
+      <div className="install-card glass install-done">
+        <span className="install-badge ok">Installed</span>
+        <strong>LPG Monitor is on your Home Screen</strong>
+        <p className="install-hint">Open it like a normal app anytime.</p>
       </div>
     );
   }
@@ -67,47 +121,176 @@ export default function InstallApp({ compact = false }) {
       <div className={compact ? 'install-inline' : 'install-card glass'}>
         {!compact && (
           <>
-            <strong>Install app</strong>
+            <div className="install-card-top">
+              <strong>Get the app</strong>
+              <span className={`install-platform-pill ${platform.ios ? 'ios' : platform.android ? 'android' : 'desk'}`}>
+                {platform.label}
+              </span>
+            </div>
             <p className="install-hint">
-              {ios
-                ? 'iPhone: add this site to your Home Screen'
-                : 'Install for quick access like a normal app'}
+              {platform.ios
+                ? 'iPhone / iPad — use Safari → Share → Add to Home Screen'
+                : platform.android
+                  ? 'Android — one tap install in Chrome (or follow the short guide)'
+                  : 'Works on Android Chrome and iPhone Safari — no App Store / Play Store'}
             </p>
+            <div className="install-actions">
+              <button
+                type="button"
+                className={`btn primary install-btn ${platform.ios ? 'ios' : 'android'}`}
+                onClick={onPrimaryClick}
+                disabled={busy}
+              >
+                {busy ? 'Opening…' : primaryLabel}
+              </button>
+              {!platform.ios && (
+                <button
+                  type="button"
+                  className="btn install-btn-secondary"
+                  onClick={() => {
+                    setTab('ios');
+                    setOpen(true);
+                  }}
+                >
+                  iPhone steps
+                </button>
+              )}
+              {platform.ios && (
+                <button
+                  type="button"
+                  className="btn install-btn-secondary"
+                  onClick={() => {
+                    setTab('android');
+                    setOpen(true);
+                  }}
+                >
+                  Android steps
+                </button>
+              )}
+            </div>
           </>
         )}
-        <button type="button" className="btn primary install-btn" onClick={install}>
-          {compact ? '⬇ App' : ios ? 'Add to iPhone' : 'Download App'}
-        </button>
+        {compact && (
+          <button
+            type="button"
+            className={`btn primary install-btn compact ${platform.ios ? 'ios' : 'android'}`}
+            onClick={onPrimaryClick}
+            aria-label="Install app"
+          >
+            ⬇ {primaryLabel}
+          </button>
+        )}
       </div>
 
-      {showIos && (
-        <div className="ios-install-overlay" role="dialog" aria-modal="true">
-          <div className="ios-install-sheet">
-            <h3>{ios ? 'Install on iPhone' : 'Install this app'}</h3>
-            {ios ? (
-              <ol className="ios-install-steps">
-                <li>
-                  Tap the <strong>Share</strong> button in Safari
-                </li>
-                <li>
-                  Scroll and tap <strong>Add to Home Screen</strong>
-                </li>
-                <li>
-                  Tap <strong>Add</strong> — open <strong>LPG Monitor</strong> from Home Screen
-                </li>
-              </ol>
+      {open && (
+        <div
+          className="install-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="install-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpen(false);
+          }}
+        >
+          <div className="install-sheet">
+            <header className="install-sheet-head">
+              <div>
+                <p className="install-kicker">LPG Monitor</p>
+                <h3 id="install-title">Install on your phone</h3>
+              </div>
+              <button type="button" className="install-close" onClick={() => setOpen(false)} aria-label="Close">
+                ×
+              </button>
+            </header>
+
+            <div className="install-tabs" role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'android'}
+                className={`install-tab android ${tab === 'android' ? 'on' : ''}`}
+                onClick={() => setTab('android')}
+              >
+                Android
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'ios'}
+                className={`install-tab ios ${tab === 'ios' ? 'on' : ''}`}
+                onClick={() => setTab('ios')}
+              >
+                iPhone
+              </button>
+            </div>
+
+            {tab === 'android' ? (
+              <div className="install-body" role="tabpanel">
+                <p className="install-lead">
+                  Use <strong>Chrome</strong> on Android. No Google Play needed.
+                </p>
+                {deferred ? (
+                  <button
+                    type="button"
+                    className="btn primary install-btn"
+                    onClick={runAndroidInstall}
+                    disabled={busy}
+                  >
+                    {busy ? 'Opening install…' : 'Install now'}
+                  </button>
+                ) : (
+                  <ol className="install-steps">
+                    <li>
+                      Open this site in <strong>Chrome</strong>
+                    </li>
+                    <li>
+                      Tap the <strong>⋮</strong> menu (top right)
+                    </li>
+                    <li>
+                      Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>
+                    </li>
+                    <li>
+                      Tap <strong>Install</strong> — launch <strong>LPG Monitor</strong> from your apps
+                    </li>
+                  </ol>
+                )}
+                <p className="install-hint">
+                  Tip: if you do not see Install, wait a few seconds or refresh, then open ⋮ again.
+                </p>
+              </div>
             ) : (
-              <ol className="ios-install-steps">
-                <li>Open the browser menu (⋮ or Install)</li>
-                <li>
-                  Choose <strong>Install app</strong> / <strong>Add to Home Screen</strong>
-                </li>
-              </ol>
+              <div className="install-body" role="tabpanel">
+                <p className="install-lead">
+                  Use <strong>Safari</strong> on iPhone / iPad (not Chrome). No App Store needed.
+                </p>
+                <ol className="install-steps">
+                  <li>
+                    Open <strong>https://dashboard-wine-psi.vercel.app</strong> in <strong>Safari</strong>
+                  </li>
+                  <li>
+                    Tap the <strong>Share</strong> button{' '}
+                    <span className="install-share-ico" aria-hidden="true">
+                      ⎋
+                    </span>
+                  </li>
+                  <li>
+                    Scroll and tap <strong>Add to Home Screen</strong>
+                  </li>
+                  <li>
+                    Tap <strong>Add</strong> — open the new <strong>LPG Monitor</strong> icon
+                  </li>
+                </ol>
+                <p className="install-hint">
+                  Chrome on iPhone cannot install Home Screen apps the same way — use Safari.
+                </p>
+              </div>
             )}
-            <p className="install-hint">Works from the website — no App Store needed.</p>
-            <button type="button" className="btn primary" onClick={() => setShowIos(false)}>
-              Got it
-            </button>
+
+            <footer className="install-sheet-foot">
+              <button type="button" className="btn primary" onClick={() => setOpen(false)}>
+                Done
+              </button>
+            </footer>
           </div>
         </div>
       )}
