@@ -59,13 +59,16 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 // Require N samples before latching flame (stops false red from noise/wiring)
 #define FLAME_CONFIRM_SAMPLES 3
 
-// Buzzer module:
-//  - Active buzzer (beeps on HIGH): BUZZER_PASSIVE 0, BUZZER_ACTIVE_HIGH 1
-//  - Active buzzer (beeps on LOW):  BUZZER_PASSIVE 0, BUZZER_ACTIVE_HIGH 0
-//  - Passive buzzer (needs tone):    BUZZER_PASSIVE 1
-#define BUZZER_PASSIVE 0
+// Buzzer: drive with PWM frequency (Hz, not MHz) — loud piezo range ~2.5–4 kHz.
+// Most modules need a tone; DC HIGH alone is often silent.
+// If still silent after upload: try BUZZER_ACTIVE_HIGH 0, or swap GND/VCC on the module.
+#define BUZZER_PASSIVE 1
 #define BUZZER_ACTIVE_HIGH 1
-#define BUZZER_TONE_HZ 2700
+#define BUZZER_LEDC_CH 4
+#define BUZZER_LEDC_RES 10
+#define BUZZER_TONE_HZ 3000
+#define BUZZER_TONE_HI_HZ 3800
+#define BUZZER_DUTY 512   // ~50% of 10-bit → louder square wave
 
 // MQ-2 ≈ smoke / LPG / CO mix · MQ-6 ≈ LPG/propane (relative ADC, not ppm)
 // Idle after warm-up is often ~200–1200. Raise/lower to match your modules.
@@ -78,7 +81,7 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 #define SAMPLE_INTERVAL_MS 400UL
 #define PUBLISH_INTERVAL_MS 2000UL   // live dashboard refresh every 2 seconds
 #define HEARTBEAT_MS 10000UL
-#define BUZZER_DURATION_MS 5000UL
+#define BUZZER_DURATION_MS 12000UL
 #define MQTT_RETRY_MS 8000UL
 // After hazard is gone, stay safe this long → clear RED and resume NORMAL
 #define CLEAR_SAFE_MS 8000UL
@@ -87,6 +90,9 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 // If your arm is reversed, swap these two numbers.
 #define SERVO_ANGLE_CLOSED 0
 #define SERVO_ANGLE_OPEN 180
+
+// AUTO: servo OPEN while safe, CLOSED when smoke/gas/fire detected
+// MANUAL: Open/Close only from dashboard
 
 enum OperatingMode { MODE_AUTOMATIC = 0, MODE_MANUAL = 1 };
 enum SafetyCondition {
@@ -155,6 +161,9 @@ void publishAlarm(const char* type, const char* severity, const char* message);
 void publishDeviceHeartbeat();
 void setDemoServo(ServoPosition pos);
 void forceServoClosed(const char* reason);
+void openServoIfAutoSafe(const char* reason);
+void buzzerSetupPwm();
+void buzzerToneHz(uint16_t hz);
 void buzzerWrite(bool on);
 void buzzerStartAlarm();
 void buzzerStop();
@@ -172,10 +181,11 @@ void setup() {
   Serial.println();
   Serial.println(F("=== Smart Gas Safety Demo (ESP32) ==="));
   Serial.println(F("DEMO SERVO ONLY — never control a live LPG regulator."));
-  Serial.println(F("On alarm: RED on + BUZZER 5s beeps + SERVO forced CLOSED"));
+  Serial.println(F("AUTO: servo OPEN when safe, CLOSED on detect + loud buzzer"));
 
   bootMs = millis();
   setupPins();
+  buzzerSetupPwm();
   setupServoSafeClosed();
   actuatorSelfTest();
 
@@ -249,21 +259,48 @@ void setupPins() {
   pinMode(PIN_LED_RED, OUTPUT);
   pinMode(PIN_RESET_BTN, INPUT_PULLUP);
 
-  buzzerStop();
   digitalWrite(PIN_LED_GREEN, LOW);
   digitalWrite(PIN_LED_RED, LOW);
+}
+
+void buzzerSetupPwm() {
+#if BUZZER_PASSIVE
+  // ESP32 LEDC square wave — much louder/reliable than digitalWrite or tone()
+  ledcSetup(BUZZER_LEDC_CH, BUZZER_TONE_HZ, BUZZER_LEDC_RES);
+  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
+  ledcWrite(BUZZER_LEDC_CH, 0);
+#else
+  pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, BUZZER_ACTIVE_HIGH ? LOW : HIGH);
+#endif
+}
+
+void buzzerToneHz(uint16_t hz) {
+#if BUZZER_PASSIVE
+  if (hz == 0) {
+    ledcWriteTone(BUZZER_LEDC_CH, 0);
+    ledcWrite(BUZZER_LEDC_CH, 0);
+    return;
+  }
+  // Re-setup frequency then 50% duty — loud square wave on piezo / passive modules
+  ledcSetup(BUZZER_LEDC_CH, hz, BUZZER_LEDC_RES);
+  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
+  ledcWrite(BUZZER_LEDC_CH, BUZZER_DUTY);
+#else
+  (void)hz;
+  bool level = BUZZER_ACTIVE_HIGH;
+  digitalWrite(PIN_BUZZER, level ? HIGH : LOW);
+#endif
 }
 
 void buzzerWrite(bool on) {
 #if BUZZER_PASSIVE
   if (on) {
-    tone(PIN_BUZZER, BUZZER_TONE_HZ);
+    buzzerToneHz(BUZZER_TONE_HZ);
   } else {
-    noTone(PIN_BUZZER);
-    digitalWrite(PIN_BUZZER, LOW);
+    buzzerToneHz(0);
   }
 #else
-  // Active buzzer: drive pin level (HIGH or LOW depending on module)
   bool level = BUZZER_ACTIVE_HIGH ? on : !on;
   digitalWrite(PIN_BUZZER, level ? HIGH : LOW);
 #endif
@@ -277,8 +314,8 @@ void buzzerStop() {
 void buzzerStartAlarm() {
   buzzerStartMs = millis();
   buzzerActive = true;
-  buzzerWrite(true);
-  Serial.println(F("BUZZER ON (alarm 5s beeps)"));
+  buzzerToneHz(BUZZER_TONE_HI_HZ);
+  Serial.println(F("BUZZER ON (loud siren ~12s)"));
 }
 
 void setupServoSafeClosed() {
@@ -318,24 +355,35 @@ void forceServoClosed(const char* reason) {
   Serial.println(reason);
 }
 
+void openServoIfAutoSafe(const char* reason) {
+  if (operatingMode != MODE_AUTOMATIC) return;
+  if (emergencyLatched || flameActive) return;
+  if (condition == COND_FIRE || condition == COND_GAS_LEAK || condition == COND_WARNING) return;
+  if (inWarmup()) return;
+  if (servoPosition == SERVO_OPEN) return;
+  setDemoServo(SERVO_OPEN);
+  Serial.print(F("AUTO OPEN (safe) — "));
+  Serial.println(reason);
+}
+
 void actuatorSelfTest() {
-  Serial.println(F("Self-test: buzzer beep..."));
+  Serial.println(F("Self-test: loud buzzer siren..."));
   digitalWrite(PIN_LED_RED, HIGH);
-  buzzerWrite(true);
-  delay(200);
-  buzzerWrite(false);
-  delay(120);
-  buzzerWrite(true);
-  delay(200);
-  buzzerWrite(false);
+  buzzerToneHz(BUZZER_TONE_HZ);
+  delay(350);
+  buzzerToneHz(BUZZER_TONE_HI_HZ);
+  delay(350);
+  buzzerToneHz(BUZZER_TONE_HZ);
+  delay(350);
+  buzzerToneHz(0);
   digitalWrite(PIN_LED_RED, LOW);
 
   Serial.println(F("Self-test: servo OPEN then CLOSED..."));
   setDemoServo(SERVO_OPEN);
   delay(700);
   forceServoClosed("self-test done");
-  Serial.println(F("If you heard beeps + saw servo move, wiring is OK."));
-  Serial.println(F("If silent: set BUZZER_ACTIVE_HIGH 0  OR  BUZZER_PASSIVE 1"));
+  Serial.println(F("If you heard a loud tone + saw servo move, wiring is OK."));
+  Serial.println(F("If silent: check GPIO19→buzzer I/O, GND shared, 5V/3.3V power."));
 }
 
 void buildMqttClientId() {
@@ -451,9 +499,7 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
       operatingMode = MODE_MANUAL;
     } else if (upper.indexOf("AUTOMATIC") >= 0 || upper.indexOf("AUTO") >= 0) {
       operatingMode = MODE_AUTOMATIC;
-      if (!emergencyLatched) {
-        setDemoServo(SERVO_CLOSED);
-      }
+      openServoIfAutoSafe("mode topic → AUTO");
     }
     publishTelemetry(true);
   }
@@ -596,9 +642,7 @@ void evaluateSafety() {
       if (millis() - safeSinceMs >= CLEAR_SAFE_MS) {
         // Hazard no longer detected → stop red, resume normal monitoring
         clearEmergencyToNormal("sensors safe — no fire/gas/smoke");
-        if (operatingMode == MODE_AUTOMATIC) {
-          forceServoClosed("AUTOMATIC remains CLOSED after clear");
-        }
+        openServoIfAutoSafe("auto reopen after clear");
         return;
       }
       // Still waiting — keep closed + red while clearing timer runs
@@ -626,21 +670,19 @@ void evaluateSafety() {
     return;
   }
 
-  // --- Normal ---
+  // --- Normal: AUTO keeps demo valve OPEN until a hazard closes it ---
   safeSinceMs = 0;
   condition = COND_NORMAL;
   warningActive = false;
   gasLeakActive = false;
-  if (operatingMode == MODE_AUTOMATIC && servoPosition != SERVO_CLOSED) {
-    forceServoClosed("AUTOMATIC idle safe");
-  }
+  openServoIfAutoSafe("NORMAL idle");
 }
 
 void applyActuators() {
   // GREEN : Wi‑Fi
   // RED   : only while critical (fire / high gas-smoke). Turns OFF after auto-clear or reset.
-  // BUZZER: 5s beep when critical starts
-  // SERVO : CLOSED on any critical / warning (auto)
+  // BUZZER: loud 3–3.8 kHz siren when critical starts
+  // SERVO : AUTO OPEN when safe; CLOSED on warn/critical
   bool critical =
       emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK;
 
@@ -655,14 +697,16 @@ void applyActuators() {
 
   if (!critical) {
     if (buzzerActive) buzzerStop();
+    openServoIfAutoSafe("actuators safe");
   } else if (buzzerActive) {
     unsigned long elapsed = millis() - buzzerStartMs;
     if (elapsed >= BUZZER_DURATION_MS) {
       buzzerStop();
-      Serial.println(F("BUZZER OFF (5s). RED on until air is safe again."));
+      Serial.println(F("BUZZER OFF (12s). RED on until air is safe again."));
     } else {
-      unsigned long phase = elapsed % 500UL;
-      buzzerWrite(phase < 280UL);
+      // Alternating siren frequencies — easier to hear than a single soft beep
+      unsigned long phase = elapsed % 400UL;
+      buzzerToneHz(phase < 200UL ? BUZZER_TONE_HZ : BUZZER_TONE_HI_HZ);
     }
   }
 
@@ -734,8 +778,15 @@ void processCommand(const String& json) {
 
   if (act == "SET_MODE_AUTOMATIC") {
     operatingMode = MODE_AUTOMATIC;
-    if (!emergencyLatched) setDemoServo(SERVO_CLOSED);
-    Serial.println(F("Mode -> AUTOMATIC"));
+    if (emergencyLatched || flameActive) {
+      forceServoClosed("AUTO while emergency");
+    } else {
+      openServoIfAutoSafe("SET_MODE_AUTOMATIC");
+      if (servoPosition != SERVO_OPEN && !inWarmup()) {
+        setDemoServo(SERVO_OPEN);
+      }
+    }
+    Serial.println(F("Mode -> AUTOMATIC (OPEN when safe)"));
     publishTelemetry(true);
     return;
   }

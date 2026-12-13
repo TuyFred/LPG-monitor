@@ -18,15 +18,16 @@ function applyLocal(action) {
   if (action === 'SET_MODE_AUTOMATIC') {
     stateService.updateMode({ mode: 'AUTOMATIC' });
     stateService.state.status.mode = 'AUTOMATIC';
-    // Auto prefers closed until operator opens in Manual
+    // Auto: OPEN when safe; CLOSED only while emergency (ESP enforces the same)
+    const emergency = stateService.isEmergencyActive();
     stateService.updateServo({
-      position: 'CLOSED',
-      angle: 0,
+      position: emergency ? 'CLOSED' : 'OPEN',
+      angle: emergency ? 0 : 180,
       demoOnly: true,
-      emergencyOverride: stateService.isEmergencyActive(),
+      emergencyOverride: emergency,
       ts: Math.floor(Date.now() / 1000),
     });
-    stateService.state.status.servo = 'CLOSED';
+    stateService.state.status.servo = emergency ? 'CLOSED' : 'OPEN';
   }
   if (action === 'SERVO_CLOSE') {
     stateService.updateServo({

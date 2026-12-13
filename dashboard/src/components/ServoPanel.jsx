@@ -49,7 +49,7 @@ export default function ServoPanel({ state, sendCommand }) {
 
       <p className="cc-hint">
         {isAuto
-          ? 'Auto mode: Open/Close are disabled. ESP32 moves the demo servo for safety.'
+          ? 'Auto: servo OPEN when safe, closes + buzzer if smoke/gas/fire is detected.'
           : emergency
             ? 'Manual mode: Close is available. Open is locked until Reset (air must be safe).'
             : 'Manual mode: Open and Close are available.'}
