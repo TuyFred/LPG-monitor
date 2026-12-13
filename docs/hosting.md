@@ -1,13 +1,12 @@
-# Hosting: local Node.js + Vercel dashboard (live data)
+# Hosting: Vercel UI + Render (or local) Node.js — no database
 
-Vercel hosts the **React dashboard only**.  
-Live MQTT / Socket.IO / saved history need the **Node.js + Node-RED** process (cannot run on Vercel serverless).
+Live MQTT / Socket.IO need a **always-on Node.js** process.  
+**No Postgres / MySQL** — history is `backend/data/safety.json`.
 
 ```
-ESP32 ──MQTT──► Node.js (:4000) ──Socket.IO──► Dashboard
-                     │                            │
-                     │                    Vercel (static UI)
-                     └── saves → backend/data/safety.json
+ESP32 ──MQTT──► Node.js (Render or PC) ──Socket.IO──► Dashboard (Vercel)
+                      │
+                      └── JSON file store (no DB addon)
 ```
 
 ## Login
@@ -19,93 +18,79 @@ ESP32 ──MQTT──► Node.js (:4000) ──Socket.IO──► Dashboard
 
 ---
 
-## 1. Run Node.js locally (live + save)
+## Option A — Render API (no database) + Vercel UI
 
-```powershell
-cd C:\Users\USER\lpg-detection
-.\scripts\start-local.ps1
-```
+### 1. Create Web Service on Render
 
-Or backend only:
+1. [render.com](https://render.com) → **New** → **Blueprint** (uses `render.yaml`)  
+   or **Web Service** from `TuyFred/LPG-monitor`.
+2. Settings if manual:
+   - **Root Directory:** `backend`
+   - **Build:** `npm install`
+   - **Start:** `npm start`
+   - **Health check:** `/api/health`
+3. **Do not** add a PostgreSQL / Redis database.
+4. Environment variables:
 
-```powershell
-cd backend
-copy .env.example .env
-# Edit MQTT_* and CORS_ORIGIN
-npm install
-npm run dev
-```
+| Key | Value |
+|-----|--------|
+| `MQTT_URL` | `mqtts://….hivemq.cloud:8883` |
+| `MQTT_USERNAME` | your MQTT user |
+| `MQTT_PASSWORD` | your MQTT password |
+| `MQTT_CLIENT_ID` | `lpg-backend-render` |
+| `CORS_ORIGIN` | `*` or `https://your-app.vercel.app` |
+| `DATABASE_PATH` | `./data/safety.json` |
+| `SERVE_DASHBOARD` | `false` |
 
-Data file: `backend/data/safety.json`
+5. Deploy → copy URL like `https://lpg-monitor-api.onrender.com`
 
-Node-RED: http://localhost:4000/red
+### 2. Point Vercel dashboard at Render
 
----
-
-## 2. Deploy dashboard on Vercel
-
-1. Push repo to GitHub (`TuyFred/LPG-monitor`).
-2. [vercel.com](https://vercel.com) → **Add New Project** → import that repo.
-3. Framework: Vite (auto). Root can be repo root (uses root `vercel.json`) **or** set Root Directory to `dashboard`.
-4. Optional env (Production):
+In Vercel → Environment Variables:
 
 | Name | Value |
 |------|--------|
-| `VITE_API_URL` | `https://your-tunnel-url` |
-| `VITE_SOCKET_URL` | same as above |
+| `VITE_API_URL` | `https://lpg-monitor-api.onrender.com` |
+| `VITE_SOCKET_URL` | same |
 
-5. Deploy. Open the `*.vercel.app` URL.
+Redeploy Vercel. Or leave empty and paste the Render URL on the login **Live backend URL** field.
 
-If env vars are empty, the login page asks for **Live backend URL**.
+### Free tier notes
+
+- No database required — **works**.
+- Disk is **ephemeral**: history in `safety.json` can reset after redeploy/restart.
+- Service may **sleep** when idle; first request can be slow, then MQTT reconnects.
 
 ---
 
-## 3. Live data from Vercel → your PC
-
-Keep Node.js running, then expose port 4000:
+## Option B — Local Node.js + tunnel (no Render)
 
 ```powershell
-cd C:\Users\USER\lpg-detection
+.\scripts\start-local.ps1
 .\scripts\expose-backend.ps1
 ```
 
-Uses **cloudflared** (preferred) or **ngrok**. Copy the `https://…` URL.
-
-1. On the Vercel login form, paste that URL as **Live backend URL**.
-2. Sign in with the credentials above.
-3. Charts / alarms update live; history still saves on the PC.
-
-### Backend CORS
-
-In `backend/.env` (restart after change):
-
-```env
-CORS_ORIGIN=http://localhost:5173,https://*.vercel.app
-```
-
-Or for a quick demo:
-
-```env
-CORS_ORIGIN=*
-```
+Paste the tunnel URL into Vercel login.
 
 ---
 
-## Checklist (live on Vercel)
-
-- [ ] `npm run dev` in `backend` (MQTT connected)
-- [ ] ESP32 publishing to same broker
-- [ ] Tunnel running (`expose-backend.ps1`)
-- [ ] Vercel site open; Backend URL = tunnel HTTPS
-- [ ] Login works; Overview shows live sensors
-
----
-
-## Local-only (no Vercel)
+## Local only (no cloud)
 
 ```powershell
 .\scripts\start-local.ps1
 ```
 
-Dashboard: http://localhost:5173  
-No Backend URL field needed.
+| App | URL |
+|-----|-----|
+| Dashboard | http://localhost:5173 |
+| Node-RED | http://localhost:4000/red |
+| Data | `backend/data/safety.json` |
+
+---
+
+## Checklist (Vercel + Render live)
+
+- [ ] Render Web Service up (`/api/health` → `{"ok":true}`)
+- [ ] Same MQTT broker as ESP32
+- [ ] Vercel `VITE_API_URL` = Render URL (or typed on login)
+- [ ] Login works; Overview shows live sensors

@@ -98,8 +98,8 @@ export default function LoginPage({ onLogin, error, setError }) {
 
         {hosted && (
           <p className="login-hint">
-            Vercel hosts the dashboard only. Keep Node.js running locally and expose it
-            with <code>.\scripts\expose-backend.ps1</code>, then paste that HTTPS URL here.
+            Paste your Node.js API URL here (Render <code>https://….onrender.com</code> or
+            a local tunnel). No database needed — history is a JSON file on the server.
           </p>
         )}
       </form>

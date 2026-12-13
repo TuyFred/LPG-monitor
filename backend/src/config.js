@@ -28,7 +28,10 @@ function originMatches(pattern, origin) {
  * Examples: * | http://localhost:5173,https://*.vercel.app
  */
 function parseCorsOrigin(raw) {
-  const value = (raw || 'http://localhost:5173,https://*.vercel.app').trim();
+  const value = (
+    raw ||
+    'http://localhost:5173,https://*.vercel.app,https://*.onrender.com'
+  ).trim();
   if (value === '*') return true;
 
   const list = value.split(',').map((s) => s.trim()).filter(Boolean);

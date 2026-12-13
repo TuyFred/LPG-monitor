@@ -8,11 +8,12 @@ IoT gas leakage / fire prevention: **ESP32 + MQTT + Node.js + Node-RED + React**
 
 | Piece | Where | Role |
 |-------|--------|------|
-| Node.js + Node-RED | Your PC | Live API, Socket.IO, MQTT, **saves data** |
+| Node.js + Node-RED | PC **or Render** | Live API, Socket.IO, MQTT, saves JSON (**no DB**) |
 | React dashboard | Local **or Vercel** | Live UI |
 | ESP32 | Device | Local safety + sensors |
 
-Vercel hosts the **UI only**. Live data needs Node.js reachable from the browser (local, or via Cloudflare Tunnel).
+**No database required** — history is `backend/data/safety.json`.  
+Vercel = UI; Render (or your PC) = live Node.js API.
 
 ## Login (in code)
 
@@ -36,13 +37,13 @@ cd C:\Users\USER\lpg-detection
 
 History → `backend/data/safety.json`
 
-## Deploy UI on Vercel + live data
+## Deploy (Vercel UI + Render API, no database)
 
-1. Import `TuyFred/LPG-monitor` on Vercel (root `vercel.json` builds `dashboard`).
-2. Keep backend running: `cd backend; npm run dev`
-3. Expose it: `.\scripts\expose-backend.ps1` (needs `cloudflared` or `ngrok`)
-4. On the Vercel login page, paste the tunnel **https://** URL as **Live backend URL**
-5. Sign in — charts update live; data still saves on your PC
+1. **Render** → Web Service, root `backend` (see `render.yaml`). Set MQTT env vars. No Postgres.
+2. **Vercel** → deploy dashboard; set `VITE_API_URL` = `https://your-service.onrender.com`
+3. Login on Vercel — live data comes from Render over Socket.IO
+
+Or run Node.js on your PC + tunnel: `.\scripts\expose-backend.ps1`
 
 Full steps: [`docs/hosting.md`](docs/hosting.md)
 

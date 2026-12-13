@@ -1,0 +1,32 @@
+# Render Web Service — Node.js API + MQTT + Socket.IO + Node-RED
+# NO database addon required (uses JSON file: backend/data/safety.json)
+#
+# Dashboard can stay on Vercel: set VITE_API_URL to this service URL.
+# Note: free tier disk is temporary (history resets on redeploy/restart).
+
+services:
+  - type: web
+    name: lpg-monitor-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: SERVE_DASHBOARD
+        value: "false"
+      - key: DATABASE_PATH
+        value: "./data/safety.json"
+      - key: CORS_ORIGIN
+        value: "https://*.vercel.app,http://localhost:5173,*"
+      - key: MQTT_URL
+        sync: false
+      - key: MQTT_USERNAME
+        sync: false
+      - key: MQTT_PASSWORD
+        sync: false
+      - key: MQTT_CLIENT_ID
+        value: lpg-backend-render
