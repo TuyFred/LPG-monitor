@@ -2,10 +2,24 @@ const stateService = require('../services/stateService');
 const historyService = require('../services/historyService');
 const commandService = require('../services/commandService');
 const { publish } = require('../mqtt/mqttClient');
+const { verifyToken } = require('../services/authService');
 
 function attachSocketHandlers(io) {
+  io.use((socket, next) => {
+    const token =
+      socket.handshake.auth?.token ||
+      socket.handshake.query?.token ||
+      null;
+    const payload = verifyToken(token);
+    if (!payload) {
+      return next(new Error('Unauthorized'));
+    }
+    socket.user = payload;
+    return next();
+  });
+
   io.on('connection', (socket) => {
-    console.log('[Socket.IO] Client connected', socket.id);
+    console.log('[Socket.IO] Client connected', socket.id, socket.user?.email);
     socket.emit('state', stateService.getSnapshot());
     socket.emit('mqtt', { connected: stateService.state.mqttConnected });
 

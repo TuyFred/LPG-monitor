@@ -64,7 +64,11 @@ function playAlertBeep() {
   }
 }
 
-export function useSafetySocket() {
+function authHeaders(token) {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export function useSafetySocket(token = '') {
   const socketRef = useRef(null);
   const [connected, setConnected] = useState(false);
   const [state, setState] = useState(emptyState);
@@ -76,6 +80,8 @@ export function useSafetySocket() {
   const [notifications, setNotifications] = useState([]);
   const toastTimer = useRef(null);
   const idRef = useRef(1);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
 
   const pushNotification = useCallback((title, message, tone = 'info') => {
     const item = {
@@ -102,6 +108,15 @@ export function useSafetySocket() {
   const clearNotifications = useCallback(() => setNotifications([]), []);
 
   useEffect(() => {
+    if (!token) {
+      if (socketRef.current) {
+        socketRef.current.disconnect();
+        socketRef.current = null;
+      }
+      setConnected(false);
+      return undefined;
+    }
+
     if ('Notification' in window && Notification.permission === 'default') {
       Notification.requestPermission().catch(() => {});
     }
@@ -109,6 +124,7 @@ export function useSafetySocket() {
     const socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
       reconnection: true,
+      auth: { token },
     });
     socketRef.current = socket;
 
@@ -143,7 +159,7 @@ export function useSafetySocket() {
       pushNotification('Alarm', text, critical ? 'danger' : 'warn');
       showBrowserNotification('LPG Monitor', text, `alarm-${alarm.type}`);
       if (critical) playAlertBeep();
-      fetch(`${API_URL}/api/analytics`)
+      fetch(`${API_URL}/api/analytics`, { headers: authHeaders(tokenRef.current) })
         .then((r) => r.json())
         .then(setAnalytics)
         .catch(() => {});
@@ -167,31 +183,32 @@ export function useSafetySocket() {
       pushNotification('Command', cmd.reason || msg, cmd.accepted ? 'info' : 'warn');
     });
 
-    fetch(`${API_URL}/api/state`)
+    fetch(`${API_URL}/api/state`, { headers: authHeaders(token) })
       .then((r) => r.json())
       .then(setState)
       .catch(() => {});
 
-    fetch(`${API_URL}/api/analytics`)
+    fetch(`${API_URL}/api/analytics`, { headers: authHeaders(token) })
       .then((r) => r.json())
       .then(setAnalytics)
       .catch(() => {});
 
-    fetch(`${API_URL}/api/history/alarms?limit=40`)
+    fetch(`${API_URL}/api/history/alarms?limit=40`, { headers: authHeaders(token) })
       .then((r) => r.json())
       .then((rows) => setAlarms(rows || []))
       .catch(() => {});
 
-    fetch(`${API_URL}/api/history/commands?limit=40`)
+    fetch(`${API_URL}/api/history/commands?limit=40`, { headers: authHeaders(token) })
       .then((r) => r.json())
       .then((rows) => setCommands(rows || []))
       .catch(() => {});
 
     return () => {
       socket.disconnect();
+      socketRef.current = null;
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, [pushToast, pushNotification]);
+  }, [token, pushToast, pushNotification]);
 
   const seedSeries = (rows) => {
     const mq2 = [];
@@ -231,7 +248,10 @@ export function useSafetySocket() {
       }
       fetch(`${API_URL}/api/command`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(tokenRef.current),
+        },
         body: JSON.stringify(body),
       })
         .then((r) => r.json())
@@ -241,7 +261,9 @@ export function useSafetySocket() {
             result.accepted ? 'info' : 'warn'
           );
           pushNotification('Command', result.reason || result.action, result.accepted ? 'info' : 'warn');
-          return fetch(`${API_URL}/api/state`).then((r) => r.json()).then(setState);
+          return fetch(`${API_URL}/api/state`, { headers: authHeaders(tokenRef.current) })
+            .then((r) => r.json())
+            .then(setState);
         })
         .catch(() => pushToast('Backend unreachable', 'danger'));
     },

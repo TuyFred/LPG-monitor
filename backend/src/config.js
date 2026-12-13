@@ -22,6 +22,9 @@ const config = {
     process.env.DATABASE_PATH ||
     path.join(__dirname, '..', 'data', 'safety.json'),
   serveDashboard: String(process.env.SERVE_DASHBOARD || 'true').toLowerCase() !== 'false',
+  authEmail: process.env.AUTH_EMAIL || 'lpg@system.com',
+  authPassword: process.env.AUTH_PASSWORD || 'Password123@!',
+  authSecret: process.env.AUTH_SECRET || 'lpg-monitor-dev-secret-change-me',
   topics: {
     mq2: 'home/safety/mq2',
     mq6: 'home/safety/mq6',

@@ -9,7 +9,15 @@ const ITEMS = [
   { id: 'device', label: 'Device', ico: '⌁' },
 ];
 
-export default function Sidebar({ active, onSelect, online, open, onClose }) {
+export default function Sidebar({
+  active,
+  onSelect,
+  online,
+  open,
+  onClose,
+  userEmail,
+  onLogout,
+}) {
   return (
     <>
       {open && <button type="button" className="sidebar-backdrop" aria-label="Close menu" onClick={onClose} />}
@@ -42,6 +50,12 @@ export default function Sidebar({ active, onSelect, online, open, onClose }) {
 
         <div className="sidebar-actions">
           <InstallApp />
+          <div className="sidebar-user">
+            <span>{userEmail || 'User'}</span>
+            <button type="button" className="btn btn-sm danger" onClick={onLogout}>
+              Logout
+            </button>
+          </div>
         </div>
       </aside>
     </>

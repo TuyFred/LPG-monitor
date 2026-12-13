@@ -9,6 +9,8 @@ import RecordPanel from './components/RecordPanel';
 import NotificationCenter from './components/NotificationCenter';
 import InstallApp from './components/InstallApp';
 import LiveClock from './components/LiveClock';
+import LoginPage from './components/LoginPage';
+import { useAuth } from './hooks/useAuth';
 import { useSafetySocket } from './hooks/useSafetySocket';
 
 const TITLES = {
@@ -29,6 +31,7 @@ const MOBILE_NAV = [
 ];
 
 export default function App() {
+  const { token, user, checking, error, isAuthenticated, login, logout, setError } = useAuth();
   const [page, setPage] = useState('overview');
   const [menuOpen, setMenuOpen] = useState(false);
   const {
@@ -43,7 +46,19 @@ export default function App() {
     markNotificationsRead,
     clearNotifications,
     sendCommand,
-  } = useSafetySocket();
+  } = useSafetySocket(isAuthenticated ? token : '');
+
+  if (checking) {
+    return (
+      <div className="login-screen">
+        <div className="login-card glass login-loading">Loading…</div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <LoginPage onLogin={login} error={error} setError={setError} />;
+  }
 
   const condition = state.status?.condition || 'UNKNOWN';
   const online = state.systemOnline && state.device?.online;
@@ -65,6 +80,8 @@ export default function App() {
         online={online}
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
+        userEmail={user?.email}
+        onLogout={logout}
       />
 
       <main className="main">
@@ -106,7 +123,7 @@ export default function App() {
           </div>
         </header>
 
-        <div className={`chip-row mobile-chips`}>
+        <div className="chip-row mobile-chips">
           <span className={`chip ${statusBadge}`}>
             <span className="dot" /> {condition}
           </span>

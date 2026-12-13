@@ -8,6 +8,7 @@ const { Server } = require('socket.io');
 const config = require('./config');
 const { getDb } = require('./db/database');
 const apiRouter = require('./routes/api');
+const authRouter = require('./routes/auth');
 const { startMqtt } = require('./mqtt/mqttClient');
 const { attachSocketHandlers } = require('./socket/socketHub');
 
@@ -35,6 +36,7 @@ app.get('/api', (_req, res) => {
   });
 });
 
+app.use('/api/auth', authRouter);
 app.use('/api', apiRouter);
 
 const dashboardDist = path.join(__dirname, '..', '..', 'dashboard', 'dist');
