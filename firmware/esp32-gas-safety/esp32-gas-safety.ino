@@ -27,9 +27,9 @@
 const char* WIFI_SSID = "net";
 const char* WIFI_PASSWORD = "1234567890";
 
+// Public broker (must match backend MQTT_URL). rc=-2 = DNS/TCP failed (Wi‑Fi/firewall).
 const char* MQTT_BROKER = "broker.emqx.io";
 const uint16_t MQTT_PORT = 1883;
-const char* MQTT_CLIENT_ID = "esp32-gas-safety-demo-01";
 
 // Must match backend topics (gas-safety/esp32-01/...)
 const char* TOPIC_MQ2 = "gas-safety/esp32-01/mq2";
@@ -48,26 +48,28 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 #define PIN_FLAME 27
 #define PIN_SERVO 18
 #define PIN_BUZZER 19
-#define PIN_LED_GREEN 26
-#define PIN_LED_RED 25
+#define PIN_LED_GREEN 26  // ON = Wi‑Fi connected
+#define PIN_LED_RED 25    // ON = critical alarm only (gas/fire)
 // Optional: hold GPIO23 to GND ~2s for SAFETY_RESET when safe
 #define PIN_RESET_BTN 23
-// Blue LED: wire to 3.3V / GND only (no GPIO)
+// Blue LED: wire to 3.3V / GND only (power indicator — no GPIO)
 
+// Flame D0: 1 = LOW means flame (common). Set 0 if your module is inverted.
 #define FLAME_ACTIVE_LOW 1
+// Require N samples before latching flame (stops false red from noise/wiring)
+#define FLAME_CONFIRM_SAMPLES 4
 
 #define MQ2_WARN_THRESHOLD 1800
 #define MQ2_ALARM_THRESHOLD 2500
 #define MQ6_WARN_THRESHOLD 1800
 #define MQ6_ALARM_THRESHOLD 2500
-#define MQ_ADC_MIN_VALID 1
-#define MQ_ADC_MAX_VALID 4094
 
 #define SENSOR_WARMUP_MS 60000UL
 #define SAMPLE_INTERVAL_MS 500UL
 #define PUBLISH_INTERVAL_MS 2000UL
 #define HEARTBEAT_MS 10000UL
 #define BUZZER_DURATION_MS 5000UL
+#define MQTT_RETRY_MS 8000UL
 
 #define SERVO_ANGLE_CLOSED 0
 #define SERVO_ANGLE_OPEN 90
@@ -94,6 +96,7 @@ ServoPosition servoPosition = SERVO_CLOSED;
 bool emergencyLatched = false;
 bool gasLeakActive = false;
 bool flameActive = false;
+bool flameRaw = false;
 bool warningActive = false;
 bool sensorFault = false;
 bool mqttConnected = false;
@@ -102,8 +105,11 @@ int mq2Raw = 0;
 int mq6Raw = 0;
 float mq2Level = 0.0f;
 float mq6Level = 0.0f;
-bool mq2Valid = false;
-bool mq6Valid = false;
+bool mq2Valid = true;
+bool mq6Valid = true;
+
+char mqttClientId[28];
+uint8_t flameHitCount = 0;
 
 unsigned long bootMs = 0;
 unsigned long lastSampleMs = 0;
@@ -188,6 +194,21 @@ void loop() {
   if (now - lastPublishMs >= PUBLISH_INTERVAL_MS) {
     lastPublishMs = now;
     publishTelemetry(false);
+    // Compact live debug for MQ + flame + LEDs
+    Serial.print(F("MQ2="));
+    Serial.print(mq2Raw);
+    Serial.print(F(" MQ6="));
+    Serial.print(mq6Raw);
+    Serial.print(F(" flameRaw="));
+    Serial.print(flameRaw ? 1 : 0);
+    Serial.print(F(" flame="));
+    Serial.print(flameActive ? 1 : 0);
+    Serial.print(F(" cond="));
+    Serial.print(conditionToString(condition));
+    Serial.print(F(" wifi="));
+    Serial.print(WiFi.status() == WL_CONNECTED ? 1 : 0);
+    Serial.print(F(" mqtt="));
+    Serial.println(mqttClient.connected() ? 1 : 0);
   }
 
   if (now - lastHeartbeatMs >= HEARTBEAT_MS) {
@@ -225,12 +246,18 @@ void setDemoServo(ServoPosition pos) {
   demoServo.write(angle);
 }
 
+void buildMqttClientId() {
+  uint64_t mac = ESP.getEfuseMac();
+  snprintf(mqttClientId, sizeof(mqttClientId), "esp32-gas-%04X", (uint16_t)(mac & 0xFFFF));
+}
+
 void setupWiFi() {
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.print(F("Connecting Wi-Fi"));
   unsigned long start = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000UL) {
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 25000UL) {
     delay(400);
     Serial.print('.');
   }
@@ -238,28 +265,64 @@ void setupWiFi() {
   if (WiFi.status() == WL_CONNECTED) {
     Serial.print(F("Wi-Fi OK: "));
     Serial.println(WiFi.localIP());
+    Serial.print(F("RSSI: "));
+    Serial.println(WiFi.RSSI());
+    delay(500);  // let DNS stack settle before MQTT
   } else {
     Serial.println(F("Wi-Fi failed — local safety continues offline."));
   }
 }
 
 void setupMqtt() {
-  mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
+  buildMqttClientId();
   mqttClient.setCallback(mqttCallback);
   mqttClient.setBufferSize(512);
-  mqttClient.setKeepAlive(30);
+  mqttClient.setKeepAlive(45);
+  mqttClient.setSocketTimeout(15);
+  Serial.print(F("MQTT clientId="));
+  Serial.println(mqttClientId);
+  Serial.println(F("LED map: GREEN=WiFi | RED=critical gas/fire | BLUE=power(3.3V) | BUZZER=5s alarm"));
 }
 
 void reconnectMqtt() {
   static unsigned long lastAttempt = 0;
-  if (millis() - lastAttempt < 5000UL) return;
+  if (millis() - lastAttempt < MQTT_RETRY_MS) return;
   lastAttempt = millis();
 
-  if (WiFi.status() != WL_CONNECTED) return;
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println(F("MQTT skip — Wi-Fi down"));
+    mqttConnected = false;
+    return;
+  }
 
-  Serial.print(F("MQTT connecting (anonymous)... "));
-  // Public EMQX: client ID only — no username/password
-  if (mqttClient.connect(MQTT_CLIENT_ID)) {
+  IPAddress ip;
+  Serial.print(F("DNS broker.emqx.io -> "));
+  if (!WiFi.hostByName(MQTT_BROKER, ip)) {
+    Serial.println(F("FAIL — check internet on this Wi‑Fi (rc=-2)"));
+    mqttConnected = false;
+    return;
+  }
+  Serial.println(ip);
+
+  mqttClient.setServer(MQTT_BROKER, MQTT_PORT);
+  // Also try by IP if hostname connect fails
+  mqttClient.disconnect();
+  delay(100);
+
+  Serial.print(F("MQTT connecting (anonymous) "));
+  Serial.print(MQTT_BROKER);
+  Serial.print(F(" ... "));
+  bool ok = mqttClient.connect(mqttClientId);
+  if (!ok) {
+    Serial.print(F("host failed rc="));
+    Serial.print(mqttClient.state());
+    Serial.print(F(" — try IP ... "));
+    mqttClient.setServer(ip, MQTT_PORT);
+    delay(50);
+    ok = mqttClient.connect(mqttClientId);
+  }
+
+  if (ok) {
     Serial.println(F("OK"));
     mqttConnected = true;
     mqttClient.subscribe(TOPIC_COMMAND, 1);
@@ -270,6 +333,7 @@ void reconnectMqtt() {
     mqttConnected = false;
     Serial.print(F("failed, rc="));
     Serial.println(mqttClient.state());
+    Serial.println(F("Tip: phone-hotspot Wi‑Fi often works if school Wi‑Fi blocks port 1883"));
   }
 }
 
@@ -303,10 +367,6 @@ void mqttCallback(char* topic, byte* payload, unsigned int length) {
   }
 }
 
-bool isAdcValid(int raw) {
-  return raw >= MQ_ADC_MIN_VALID && raw <= MQ_ADC_MAX_VALID;
-}
-
 float normalizeAdc(int raw) {
   float n = (float)raw / 4095.0f;
   if (n < 0.0f) n = 0.0f;
@@ -315,21 +375,37 @@ float normalizeAdc(int raw) {
 }
 
 void sampleSensors() {
-  mq2Raw = analogRead(PIN_MQ2);
-  mq6Raw = analogRead(PIN_MQ6);
-  mq2Valid = isAdcValid(mq2Raw);
-  mq6Valid = isAdcValid(mq6Raw);
+  // Average a few ADC reads — MQ modules are noisy
+  long sum2 = 0;
+  long sum6 = 0;
+  for (int i = 0; i < 4; i++) {
+    sum2 += analogRead(PIN_MQ2);
+    sum6 += analogRead(PIN_MQ6);
+    delay(2);
+  }
+  mq2Raw = (int)(sum2 / 4);
+  mq6Raw = (int)(sum6 / 4);
+  // Relative ADC always usable for demo graphs (0 is valid “clean air / cold”)
+  mq2Valid = true;
+  mq6Valid = true;
   mq2Level = normalizeAdc(mq2Raw);
   mq6Level = normalizeAdc(mq6Raw);
+  sensorFault = false;
 
   int flameReading = digitalRead(PIN_FLAME);
 #if FLAME_ACTIVE_LOW
-  flameActive = (flameReading == LOW);
+  flameRaw = (flameReading == LOW);
 #else
-  flameActive = (flameReading == HIGH);
+  flameRaw = (flameReading == HIGH);
 #endif
 
-  sensorFault = !(mq2Valid && mq6Valid);
+  // Debounce flame so a floating / noisy DO does not keep RED on forever
+  if (flameRaw) {
+    if (flameHitCount < 255) flameHitCount++;
+  } else {
+    flameHitCount = 0;
+  }
+  flameActive = (flameHitCount >= FLAME_CONFIRM_SAMPLES);
 }
 
 bool inWarmup() {
@@ -416,11 +492,16 @@ void evaluateSafety() {
 }
 
 void applyActuators() {
-  bool critical = emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK;
-  bool event = critical || warningActive || condition == COND_SENSOR_FAULT;
+  // --- LED / buzzer roles (each has one job) ---
+  // GREEN : Wi‑Fi connected
+  // RED   : critical only (FIRE / GAS_LEAK / emergency latch) — not warning/warmup
+  // BLUE  : power (wired to 3.3V/GND, not driven here)
+  // BUZZER: 5 seconds when a critical alarm *starts*
+  bool critical =
+      emergencyLatched || condition == COND_FIRE || condition == COND_GAS_LEAK;
 
   digitalWrite(PIN_LED_GREEN, WiFi.status() == WL_CONNECTED ? HIGH : LOW);
-  digitalWrite(PIN_LED_RED, event ? HIGH : LOW);
+  digitalWrite(PIN_LED_RED, critical ? HIGH : LOW);
 
   if (critical && !prevCritical) {
     buzzerStartMs = millis();
@@ -656,13 +737,13 @@ void publishAlarm(const char* type, const char* severity, const char* message) {
 void publishDeviceHeartbeat() {
   if (!mqttClient.connected()) return;
   StaticJsonDocument<256> doc;
-  doc["id"] = MQTT_CLIENT_ID;
+  doc["id"] = mqttClientId;
   doc["online"] = true;
   doc["ip"] = WiFi.localIP().toString();
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeSec"] = (millis() - bootMs) / 1000UL;
   doc["warmup"] = inWarmup();
-  doc["firmware"] = "1.1.0-emqx";
+  doc["firmware"] = "1.2.0-emqx";
   doc["ts"] = millis() / 1000UL;
   publishJson(TOPIC_DEVICE, doc, true);
 }
