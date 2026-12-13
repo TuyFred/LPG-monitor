@@ -60,9 +60,8 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 // Require N samples before latching flame (stops false red from noise/wiring)
 #define FLAME_CONFIRM_SAMPLES 3
 
-// Buzzer: PWM tone in Hz (not MHz). Channel 6 avoids ESP32Servo timers 0/1.
+// Buzzer: PWM tone in Hz (ESP32 Arduino Core 3.x pin API: ledcAttach / ledcWrite).
 // If silent: check GPIO19↔buzzer SIG, shared GND, module VCC. Dashboard can TEST_BUZZER.
-#define BUZZER_LEDC_CH 6
 #define BUZZER_LEDC_RES 10
 #define BUZZER_TONE_DEFAULT 3000
 #define BUZZER_TONE_HI_DEFAULT 3800
@@ -340,10 +339,9 @@ bool applyThresholds(int w2, int a2, int w6, int a6, int toneHz) {
 void buzzerSetupPwm() {
   pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
-  // LEDC channel 6 — keep away from ESP32Servo timers
-  ledcSetup(BUZZER_LEDC_CH, buzzerToneHz, BUZZER_LEDC_RES);
-  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
-  ledcWrite(BUZZER_LEDC_CH, 0);
+  // ESP32 Arduino Core 3.x: ledcAttach(pin, freq, resolution) — no ledcSetup/ledcAttachPin
+  ledcAttach(PIN_BUZZER, buzzerToneHz, BUZZER_LEDC_RES);
+  ledcWrite(PIN_BUZZER, 0);
   buzzerPwmReady = true;
   buzzerHardwareOk = true;
 }
@@ -355,7 +353,8 @@ void buzzerBitBangBurst(uint16_t hz, unsigned long ms) {
   unsigned long endMs = millis() + ms;
   // Detach PWM briefly so GPIO bit-bang works on stubborn modules
   if (buzzerPwmReady) {
-    ledcWrite(BUZZER_LEDC_CH, 0);
+    ledcWrite(PIN_BUZZER, 0);
+    ledcDetach(PIN_BUZZER);
   }
   pinMode(PIN_BUZZER, OUTPUT);
   while (millis() < endMs) {
@@ -365,8 +364,8 @@ void buzzerBitBangBurst(uint16_t hz, unsigned long ms) {
     delayMicroseconds(halfUs);
   }
   if (buzzerPwmReady) {
-    ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
-    ledcWrite(BUZZER_LEDC_CH, 0);
+    ledcAttach(PIN_BUZZER, buzzerToneHz, BUZZER_LEDC_RES);
+    ledcWrite(PIN_BUZZER, 0);
   }
 }
 
@@ -377,14 +376,13 @@ void buzzerToneAt(uint16_t hz) {
     return;
   }
   if (hz == 0) {
-    ledcWriteTone(BUZZER_LEDC_CH, 0);
-    ledcWrite(BUZZER_LEDC_CH, 0);
-    digitalWrite(PIN_BUZZER, LOW);
+    ledcWriteTone(PIN_BUZZER, 0);
+    ledcWrite(PIN_BUZZER, 0);
     return;
   }
-  ledcSetup(BUZZER_LEDC_CH, hz, BUZZER_LEDC_RES);
-  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
-  ledcWrite(BUZZER_LEDC_CH, BUZZER_DUTY);
+  // Core 3.x: WriteTone sets freq + ~50% duty on the pin
+  ledcWriteTone(PIN_BUZZER, hz);
+  ledcWrite(PIN_BUZZER, BUZZER_DUTY);
 }
 
 void buzzerWrite(bool on) {
