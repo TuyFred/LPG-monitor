@@ -18,10 +18,9 @@ export function getStoredApiBase() {
 }
 
 /**
- * Backend base URL priority:
- * 1) VITE_API_URL (build-time)
- * 2) localStorage (login form)
- * 3) same origin (when not on Vercel)
+ * Local-first API URL:
+ * - Vite on :5173 → http://localhost:4000
+ * - Served by Express on :4000 → same origin
  */
 export function getApiBase() {
   const fromEnv = trimUrl(import.meta.env.VITE_API_URL);
@@ -31,12 +30,15 @@ export function getApiBase() {
   if (stored) return stored;
 
   if (typeof window !== 'undefined') {
-    const { hostname, origin } = window.location;
-    const onVercel = hostname.endsWith('.vercel.app') || hostname.includes('vercel');
-    if (onVercel) return '';
+    const { hostname, origin, port } = window.location;
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      if (port === '5173' || port === '4173') return 'http://localhost:4000';
+      return origin;
+    }
     return origin;
   }
-  return '';
+
+  return 'http://localhost:4000';
 }
 
 export function getSocketBase() {
@@ -46,9 +48,5 @@ export function getSocketBase() {
 }
 
 export function needsApiUrlInput() {
-  const fromEnv = trimUrl(import.meta.env.VITE_API_URL);
-  if (fromEnv) return false;
-  if (typeof window === 'undefined') return false;
-  const { hostname } = window.location;
-  return hostname.endsWith('.vercel.app') || hostname.includes('vercel');
+  return false;
 }

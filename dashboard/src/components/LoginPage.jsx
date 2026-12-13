@@ -1,11 +1,8 @@
 import { useState } from 'react';
-import { getStoredApiBase, needsApiUrlInput, setApiBase } from '../config';
 
 export default function LoginPage({ onLogin, error, setError }) {
-  const showApiField = needsApiUrlInput();
   const [email, setEmail] = useState('lpg@system.com');
   const [password, setPassword] = useState('');
-  const [apiUrl, setApiUrl] = useState(() => getStoredApiBase());
   const [loading, setLoading] = useState(false);
   const [show, setShow] = useState(false);
 
@@ -14,13 +11,6 @@ export default function LoginPage({ onLogin, error, setError }) {
     setLoading(true);
     setError?.('');
     try {
-      if (showApiField) {
-        if (!apiUrl.trim()) {
-          setError?.('Paste your Render/Railway backend URL first');
-          return;
-        }
-        setApiBase(apiUrl);
-      }
       await onLogin(email.trim(), password);
     } catch {
       /* error shown by parent */
@@ -39,19 +29,6 @@ export default function LoginPage({ onLogin, error, setError }) {
             <p>Sign in</p>
           </div>
         </div>
-
-        {showApiField && (
-          <label className="login-field">
-            <span>Backend URL</span>
-            <input
-              type="url"
-              placeholder="https://your-app.onrender.com"
-              value={apiUrl}
-              onChange={(e) => setApiUrl(e.target.value)}
-              required
-            />
-          </label>
-        )}
 
         <label className="login-field">
           <span>Email</span>
@@ -85,12 +62,6 @@ export default function LoginPage({ onLogin, error, setError }) {
         <button type="submit" className="btn primary login-submit" disabled={loading}>
           {loading ? 'Signing in…' : 'Login'}
         </button>
-
-        <p className="login-hint">
-          {showApiField
-            ? 'Deploy the Node app on Render, then paste that URL above.'
-            : 'lpg@system.com'}
-        </p>
       </form>
     </div>
   );

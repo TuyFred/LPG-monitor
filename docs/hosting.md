@@ -1,54 +1,70 @@
-# Hosting Guide — one Node.js + Node-RED server
+# Local run (Node.js + Node-RED) — no Render
 
-This project is **one backend** (Express + Socket.IO + MQTT + Node-RED) that also serves the React dashboard. You do **not** need a second API host if you deploy this Node app.
+Everything runs on your PC:
 
-## Login (saved in code)
+- Node.js API + Socket.IO + MQTT
+- Node-RED editor
+- React dashboard
+- Data saved locally in `backend/data/safety.json`
 
-File: `backend/src/authCredentials.js`
+## Login (in code)
+
+`backend/src/authCredentials.js`
 
 - Email: `lpg@system.com`
 - Password: `Password123@!`
 
-## Local run
+## Start (Windows PowerShell)
 
 ```powershell
-cd dashboard
-npm install
-npm run build
+cd C:\Users\USER\lpg-detection
+.\scripts\start-local.ps1
+```
 
-cd ..\backend
+Or manually:
+
+```powershell
+# Terminal 1 — backend + Node-RED
+cd C:\Users\USER\lpg-detection\backend
+copy .env.example .env
 npm install
-npm start
+npm run dev
+
+# Terminal 2 — dashboard (live UI)
+cd C:\Users\USER\lpg-detection\dashboard
+copy .env.example .env
+npm install --script-shell "C:\Windows\System32\cmd.exe"
+npm run dev
 ```
 
 Open:
 
-- App: http://localhost:4000
-- Node-RED: http://localhost:4000/red
-- API health: http://localhost:4000/api/health
+| App | URL |
+|-----|-----|
+| Dashboard | http://localhost:5173 |
+| API | http://localhost:4000/api/health |
+| Node-RED | http://localhost:4000/red |
 
-## Data saved on disk
+## One process (optional)
 
-All history is written to:
+Build dashboard then serve from Node:
 
-- `backend/data/safety.json`
-- Backup: `backend/data/safety.json.bak`
+```powershell
+cd dashboard
+npm run build
+cd ..\backend
+npm start
+```
 
-Alarms and commands flush immediately. Sensors batch-save; a 5s safety flush and exit flush keep data durable.
+Open http://localhost:4000 (dashboard + API + Node-RED).
 
-## Deploy on Render (recommended single host)
+## Live data
 
-1. New Web Service from `TuyFred/LPG-monitor`
-2. Use `render.yaml` or:
-   - **Build:** `cd dashboard && npm install && npm run build && cd ../backend && npm install`
-   - **Start:** `cd backend && npm start`
-3. Env (optional MQTT):
-   - `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`
-   - `SERVE_DASHBOARD=true`
-   - `CORS_ORIGIN=*`
+1. Edit `firmware/.../config.h` Wi‑Fi + MQTT broker.
+2. Flash ESP32.
+3. Put same MQTT settings in `backend/.env`.
+4. Dashboard updates live over Socket.IO; history saves to `backend/data/safety.json`.
 
-Railway / Fly.io: same build + start commands.
+## Node-RED
 
-## Vercel note
-
-Vercel is static-only. Prefer **Render/Railway** for this full Node + Node-RED app. If you keep a Vercel frontend, set `VITE_API_URL` to your Render URL — but one Render service is simpler.
+Open http://localhost:4000/red — flows are stored under `backend/node-red-data/`.

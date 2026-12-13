@@ -8,6 +8,7 @@
     "dev:backend": "npm run dev --prefix backend",
     "dev:dashboard": "npm run dev --prefix dashboard",
     "build": "npm run build --prefix dashboard",
-    "start": "npm start --prefix backend"
+    "start": "npm start --prefix backend",
+    "local": "powershell -ExecutionPolicy Bypass -File ./scripts/start-local.ps1"
   }
 }

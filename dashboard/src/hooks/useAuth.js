@@ -61,7 +61,7 @@ export function useAuth() {
     setError('');
     const api = getApiBase();
     if (!api) {
-      const msg = 'Backend URL missing. Paste your Render/Railway URL on the login form.';
+      const msg = 'Start the local Node server first (backend on port 4000).';
       setError(msg);
       throw new Error(msg);
     }
@@ -80,8 +80,7 @@ export function useAuth() {
     }
 
     if (res.status === 405) {
-      const msg =
-        '405 from host — login hit the static site, not the API. Set VITE_API_URL to your backend and redeploy.';
+      const msg = 'API not reachable. Run backend with: cd backend; npm run dev';
       setError(msg);
       throw new Error(msg);
     }

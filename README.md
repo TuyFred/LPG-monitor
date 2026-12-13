@@ -1,62 +1,64 @@
 # LPG Monitor
 
-Smart IoT gas leakage detection and fire prevention system (ESP32 + MQTT + Node.js + React).
+Local IoT gas leakage / fire prevention system: **ESP32 + MQTT + Node.js + Node-RED + React**.
 
-> Demo servo only — never connect to a live LPG regulator. MQ ADC values are relative indicators.
+> Demo servo only — never a live LPG regulator. MQ values are relative ADC indicators.
 
-## Stack
+## What runs on your PC
 
-- **ESP32** firmware — local emergency logic (works offline)
-- **Node.js** backend — MQTT, Socket.IO, JSON history store
-- **React** dashboard — glass UI with sidebar
+| Piece | Role |
+|-------|------|
+| Node.js backend | Live API, Socket.IO, MQTT, saves data |
+| Node-RED | Flows editor at `/red` |
+| React dashboard | Live UI |
+| ESP32 | Local safety + sensors |
+
+**No Render / cloud host required** for normal use.
+
+## Login (saved in code)
+
+`backend/src/authCredentials.js`
+
+- Email: `lpg@system.com`
+- Password: `Password123@!`
 
 ## Quick start (Windows)
 
 ```powershell
+cd C:\Users\USER\lpg-detection
+.\scripts\start-local.ps1
+```
+
+Or:
+
+```powershell
+# Terminal 1
 cd backend
 copy .env.example .env
 npm install
 npm run dev
 
-# new terminal
+# Terminal 2
 cd dashboard
 copy .env.example .env
 npm install --script-shell "C:\Windows\System32\cmd.exe"
 npm run dev
 ```
 
-- Dashboard: http://localhost:5173  
-- API: http://localhost:4000/api/health  
+| Open | URL |
+|------|-----|
+| Dashboard | http://localhost:5173 |
+| Node-RED | http://localhost:4000/red |
+| Health | http://localhost:4000/api/health |
 
-Flash `firmware/esp32-gas-safety` after editing `config.h` (Wi‑Fi + MQTT).
+## Data saved locally
 
-## Data saved
+All history → `backend/data/safety.json` (+ `.bak` backup)
 
-All captures are written to `backend/data/safety.json`:
+## ESP32
 
-- sensor readings
-- alarms (flush immediately)
-- commands (flush immediately)
-- device online/offline events
-
-## Login (in code)
-
-`backend/src/authCredentials.js` → `lpg@system.com` / `Password123@!`
-
-## Hosting (one Node.js + Node-RED server)
-
-See [docs/hosting.md](docs/hosting.md). Prefer **Render/Railway** with `render.yaml` — serves dashboard + API + Socket.IO + Node-RED (`/red`). Data → `backend/data/safety.json`.
+Open folder `firmware/esp32-gas-safety/` in Arduino IDE (includes `config.h`). Edit Wi‑Fi/MQTT, then upload.
 
 ## Docs
 
-| Doc | Path |
-|-----|------|
-| Wiring | [docs/hardware-wiring.md](docs/hardware-wiring.md) |
-| MQTT | [docs/mqtt-configuration.md](docs/mqtt-configuration.md) |
-| Install | [docs/installation-windows.md](docs/installation-windows.md) |
-| Testing | [docs/testing.md](docs/testing.md) |
-| Hosting | [docs/hosting.md](docs/hosting.md) |
-
-## Repo
-
-https://github.com/TuyFred/LPG-monitor
+See `docs/` for wiring, MQTT, install, testing, and local hosting.

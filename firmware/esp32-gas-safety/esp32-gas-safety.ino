@@ -12,6 +12,8 @@
  * - PubSubClient by Nick O'Leary
  * - ArduinoJson by Benoit Blanchon
  * - ESP32Servo (or ServoESP32) matching your board package
+ *
+ * Open this FOLDER in Arduino IDE (must include config.h).
  */
 
 #include <WiFi.h>

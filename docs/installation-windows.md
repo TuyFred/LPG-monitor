@@ -95,16 +95,14 @@ Wire according to [hardware-wiring.md](hardware-wiring.md) and [circuit-diagram.
 
 Power the servo from a separate 5V supply with common GND.
 
-## Stage 7 — One-shot helper script
-
-From project root:
+## Stage 7 — One-shot local start (recommended)
 
 ```powershell
 cd C:\Users\USER\lpg-detection
-.\scripts\setup.ps1
+.\scripts\start-local.ps1
 ```
 
-This copies env files (if missing) and installs npm dependencies for backend + dashboard.
+This installs dependencies and opens backend (Node.js + Node-RED) + dashboard. No Render/cloud needed. Data is saved in `backend\data\safety.json`.
 
 ## Environment configuration summary
 
