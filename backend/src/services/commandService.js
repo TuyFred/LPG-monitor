@@ -11,8 +11,23 @@ function randomId() {
 }
 
 function applyLocal(action) {
-  if (action === 'SET_MODE_MANUAL') stateService.updateMode({ mode: 'MANUAL' });
-  if (action === 'SET_MODE_AUTOMATIC') stateService.updateMode({ mode: 'AUTOMATIC' });
+  if (action === 'SET_MODE_MANUAL') {
+    stateService.updateMode({ mode: 'MANUAL' });
+    stateService.state.status.mode = 'MANUAL';
+  }
+  if (action === 'SET_MODE_AUTOMATIC') {
+    stateService.updateMode({ mode: 'AUTOMATIC' });
+    stateService.state.status.mode = 'AUTOMATIC';
+    // Auto prefers closed until operator opens in Manual
+    stateService.updateServo({
+      position: 'CLOSED',
+      angle: 0,
+      demoOnly: true,
+      emergencyOverride: stateService.isEmergencyActive(),
+      ts: Math.floor(Date.now() / 1000),
+    });
+    stateService.state.status.servo = 'CLOSED';
+  }
   if (action === 'SERVO_CLOSE') {
     stateService.updateServo({
       position: 'CLOSED',
@@ -26,7 +41,7 @@ function applyLocal(action) {
   if (action === 'SERVO_OPEN') {
     stateService.updateServo({
       position: 'OPEN',
-      angle: 90,
+      angle: 180,
       demoOnly: true,
       emergencyOverride: false,
       ts: Math.floor(Date.now() / 1000),

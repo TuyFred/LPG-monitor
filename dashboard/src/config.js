@@ -5,6 +5,10 @@ function trimUrl(value) {
   return String(value || '').trim().replace(/\/$/, '');
 }
 
+function isLocalUrl(url) {
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(trimUrl(url));
+}
+
 export function setApiBase(url) {
   const cleaned = trimUrl(url);
   if (typeof window === 'undefined') return cleaned;
@@ -15,7 +19,13 @@ export function setApiBase(url) {
 
 export function getStoredApiBase() {
   if (typeof window === 'undefined') return '';
-  return trimUrl(localStorage.getItem(STORAGE_KEY) || '');
+  const stored = trimUrl(localStorage.getItem(STORAGE_KEY) || '');
+  // Drop stale localhost saved from older login screens
+  if (isLocalUrl(stored)) {
+    localStorage.removeItem(STORAGE_KEY);
+    return '';
+  }
+  return stored;
 }
 
 export function isLocalHost() {
@@ -25,29 +35,52 @@ export function isLocalHost() {
 }
 
 /**
- * API URL:
- * - Vite local → http://localhost:4000
- * - Vercel → VITE_API_URL or Render default
+ * Live API / Socket.IO base URL.
+ * Default = Render cloud so Auto/Manual + sensors work without a local backend.
+ * Set VITE_USE_LOCAL_API=true to force http://localhost:4000 while developing.
  */
 export function getApiBase() {
+  const useLocal =
+    String(import.meta.env.VITE_USE_LOCAL_API || '').toLowerCase() === 'true';
+
   const fromEnv = trimUrl(import.meta.env.VITE_API_URL);
-  if (fromEnv) return fromEnv;
+
+  if (useLocal) {
+    return fromEnv && isLocalUrl(fromEnv) ? fromEnv : 'http://localhost:4000';
+  }
+
+  // Prefer real cloud URL even if .env still says localhost
+  if (fromEnv && !isLocalUrl(fromEnv)) return fromEnv;
 
   if (typeof window !== 'undefined') {
     const { hostname, origin, port } = window.location;
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      if (port === '5173' || port === '4173') return 'http://localhost:4000';
-      return origin;
+
+    // Hosted Vercel UI → always Render API
+    if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
+      return getStoredApiBase() || DEFAULT_CLOUD_API;
     }
-    return getStoredApiBase() || DEFAULT_CLOUD_API;
+
+    // Local Vite: use cloud API so live ESP32 data works without `backend` running
+    if (port === '5173' || port === '4173') {
+      return getStoredApiBase() || DEFAULT_CLOUD_API;
+    }
+
+    return origin;
   }
 
-  return 'http://localhost:4000';
+  return DEFAULT_CLOUD_API;
 }
 
 export function getSocketBase() {
+  const useLocal =
+    String(import.meta.env.VITE_USE_LOCAL_API || '').toLowerCase() === 'true';
   const fromEnv = trimUrl(import.meta.env.VITE_SOCKET_URL);
-  if (fromEnv) return fromEnv;
+
+  if (useLocal) {
+    return fromEnv && isLocalUrl(fromEnv) ? fromEnv : 'http://localhost:4000';
+  }
+
+  if (fromEnv && !isLocalUrl(fromEnv)) return fromEnv;
   return getApiBase();
 }
 
