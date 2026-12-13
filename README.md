@@ -41,7 +41,10 @@ All captures are written to `backend/data/safety.json`:
 
 ## Hosting
 
-See [docs/hosting.md](docs/hosting.md). Build the dashboard, then run the backend with `SERVE_DASHBOARD=true`.
+See [docs/hosting.md](docs/hosting.md).
+
+- **Vercel**: deploy `dashboard/` only; set `VITE_API_URL` + `VITE_SOCKET_URL` to your backend.
+- **Backend**: Railway / Render / Fly (Socket.IO + MQTT need an always-on Node host).
 
 ## Docs
 

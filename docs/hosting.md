@@ -1,42 +1,83 @@
 # Hosting Guide
 
-## Production build (one server)
+## Important: Vercel vs backend
+
+| Part | Where to host |
+|------|----------------|
+| React dashboard | **Vercel** (static) |
+| Node backend (MQTT + Socket.IO + history) | **Railway / Render / Fly.io** (always-on Node) |
+
+Vercel cannot run this project's Socket.IO + MQTT backend reliably. Deploy the **dashboard** on Vercel and the **backend** elsewhere.
+
+---
+
+## A) Dashboard on Vercel
+
+1. Import `TuyFred/LPG-monitor` in Vercel.
+2. Set **Root Directory** to `dashboard`.
+3. Framework: Vite (auto).
+4. Add Environment Variables (Production):
+
+| Name | Example |
+|------|---------|
+| `VITE_API_URL` | `https://your-backend.onrender.com` |
+| `VITE_SOCKET_URL` | `https://your-backend.onrender.com` |
+
+5. Redeploy (use latest `main`, not an old commit).
+
+Login will call `VITE_API_URL/api/auth/login`.
+
+---
+
+## B) Backend on Render / Railway
+
+1. Root or service directory: `backend` (or monorepo with start in backend).
+2. Build (optional if only API):
+   ```bash
+   npm install
+   ```
+3. Start:
+   ```bash
+   npm start
+   ```
+4. Env vars:
+
+```env
+PORT=4000
+CORS_ORIGIN=https://your-app.vercel.app
+MQTT_URL=mqtts://YOUR_HIVEMQ_HOST:8883
+MQTT_USERNAME=...
+MQTT_PASSWORD=...
+AUTH_EMAIL=lpg@system.com
+AUTH_PASSWORD=Password123@!
+AUTH_SECRET=long-random-secret
+SERVE_DASHBOARD=false
+DATABASE_PATH=./data/safety.json
+```
+
+`CORS_ORIGIN` must include your Vercel URL (or `*` for demos).
+
+---
+
+## C) One-server option (no Vercel)
+
+Build dashboard, then let Express serve `dashboard/dist`:
 
 ```powershell
 cd dashboard
-# Same-origin API/socket when backend serves the UI
-@"
-VITE_API_URL=
-VITE_SOCKET_URL=
-"@ | Set-Content .env.production
-
 npm install
 npm run build
 
 cd ..\backend
-Copy-Item .env.example .env
-# Edit MQTT + set:
-# CORS_ORIGIN=*
-# SERVE_DASHBOARD=true
-# PORT=4000  (or host PORT)
-
 npm install
+# SERVE_DASHBOARD=true
+# CORS_ORIGIN=*
 npm start
 ```
 
-Open `http://YOUR_HOST:PORT/` — API at `/api/*`, Socket.IO on same origin.
+---
 
-History is saved to `backend/data/safety.json` (alarms/commands flush immediately).
+## Login
 
-## Render / Railway / Fly.io
-
-1. Set root or start command to backend `npm start`.
-2. Build command example:
-   ```text
-   cd dashboard && npm install && npm run build && cd ../backend && npm install
-   ```
-3. Env vars: `PORT`, `MQTT_URL`, `MQTT_USERNAME`, `MQTT_PASSWORD`, `CORS_ORIGIN=*`, `SERVE_DASHBOARD=true`.
-
-## GitHub Pages note
-
-GitHub Pages is static-only. Host the **backend** on a Node host; point the dashboard env to that API, or serve both from the Node app as above.
+- Email: `lpg@system.com`
+- Password: set via `AUTH_PASSWORD` on the backend
