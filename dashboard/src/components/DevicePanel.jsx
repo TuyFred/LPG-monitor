@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 function asNum(value, fallback) {
   const n = Number(value);
@@ -12,7 +12,6 @@ export default function DevicePanel({ state, socketConnected, sendCommand }) {
   const mq6Live = state.sensors?.mq6?.raw;
   const mq2Ok = state.sensors?.mq2?.valid !== false && mq2Live != null;
   const mq6Ok = state.sensors?.mq6?.valid !== false && mq6Live != null && Number(mq6Live) > 20;
-  const sensorFault = Boolean(state.status?.sensorFault);
 
   const [form, setForm] = useState({
     mq2Warn: 1400,
@@ -31,18 +30,6 @@ export default function DevicePanel({ state, socketConnected, sendCommand }) {
       buzzerHz: asNum(cal.buzzerHz, 3000),
     });
   }, [cal.mq2Warn, cal.mq2Alarm, cal.mq6Warn, cal.mq6Alarm, cal.buzzerHz]);
-
-  const hints = useMemo(() => {
-    const notes = [];
-    if (mq2Live != null && Number(mq2Live) > 0) {
-      notes.push(`MQ2 idle ≈ ${mq2Live} — warn should sit above idle`);
-    }
-    if (mq6Live != null && Number(mq6Live) <= 20) {
-      notes.push('MQ6 reads ~0 — check wiring / 5V heater / GPIO35');
-    }
-    if (sensorFault) notes.push('Sensor fault flagged by ESP32');
-    return notes;
-  }, [mq2Live, mq6Live, sensorFault]);
 
   const setField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -161,18 +148,6 @@ export default function DevicePanel({ state, socketConnected, sendCommand }) {
 
       <section className="glass panel cal-panel">
         <h3>Detection levels</h3>
-        <p className="hint">
-          Set warn / alarm ADC levels for capture. Save writes to ESP32 flash. Your live MQ2≈
-          {mq2Live ?? '—'} · MQ6≈{mq6Live ?? '—'}.
-        </p>
-
-        {hints.length > 0 && (
-          <ul className="cal-alerts">
-            {hints.map((h) => (
-              <li key={h}>{h}</li>
-            ))}
-          </ul>
-        )}
 
         <div className="cal-grid">
           <ThresholdRow

@@ -47,12 +47,6 @@ export default function ServoPanel({ state, sendCommand }) {
         </button>
       </div>
 
-      <p className="cc-hint">
-        {isAuto
-          ? 'Auto: servo OPEN when safe, CLOSE on detect, OPEN again when clear. Open/Close buttons off.'
-          : 'Manual: you control Open and Close. Auto detect will not move the servo.'}
-      </p>
-
       <div className="cc-sensors">
         <div>
           <span>Smoke</span>
@@ -91,7 +85,6 @@ export default function ServoPanel({ state, sendCommand }) {
           type="button"
           className="btn primary btn-sm"
           disabled={!canOpen}
-          title={isAuto ? 'Only in Manual mode' : 'Open demo servo'}
           onClick={() => {
             if (!canOpen) return;
             sendCommand('SERVO_OPEN');
@@ -103,7 +96,6 @@ export default function ServoPanel({ state, sendCommand }) {
           type="button"
           className="btn btn-sm"
           disabled={!canClose}
-          title={isAuto ? 'Only in Manual mode' : 'Close demo servo'}
           onClick={() => {
             if (!canClose) return;
             sendCommand('SERVO_CLOSE');
@@ -114,22 +106,11 @@ export default function ServoPanel({ state, sendCommand }) {
         <button
           type="button"
           className="btn danger btn-sm"
-          title="Clear emergency latch when air is safe (no flame / high gas)"
           onClick={() => sendCommand('SAFETY_RESET')}
         >
           Reset
         </button>
       </div>
-
-      {emergency && (
-        <p className="cc-lock-note">
-          Emergency on — tap <strong>Reset</strong> when smoke/gas/fire are clear
-        </p>
-      )}
-
-      {isAuto && (
-        <p className="cc-lock-note">Open / Close → switch to <strong>Manual</strong></p>
-      )}
     </section>
   );
 }
