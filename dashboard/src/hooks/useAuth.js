@@ -61,8 +61,7 @@ export function useAuth() {
     setError('');
     const api = getApiBase();
     if (!api) {
-      const msg =
-        'Backend URL missing. On Vercel set VITE_API_URL and VITE_SOCKET_URL to your Node API (Railway/Render), then redeploy.';
+      const msg = 'Backend URL missing. Paste your Render/Railway URL on the login form.';
       setError(msg);
       throw new Error(msg);
     }
