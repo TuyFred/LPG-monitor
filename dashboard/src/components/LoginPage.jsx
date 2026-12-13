@@ -31,7 +31,7 @@ export default function LoginPage({ onLogin, error, setError }) {
             <span className="login-mark-ring" />
           </div>
           <h1>LPG Monitor</h1>
-          <p>Gas leak &amp; fire safety — live IoT dashboard</p>
+          <p>Live IoT gas &amp; fire safety</p>
         </header>
 
         <div className="login-fields">
