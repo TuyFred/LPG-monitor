@@ -557,6 +557,39 @@ td.mono { font-family: var(--mono); }
   gap: 10px;
 }
 
+.live-clock {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--glass-strong);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  min-width: 118px;
+}
+
+.live-clock-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.live-clock-time {
+  font-family: var(--mono);
+  font-size: 1.05rem;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+.live-clock-date {
+  font-size: 0.7rem;
+  color: var(--ink-soft);
+}
+
 .menu-btn { display: none; }
 .mobile-chips { display: none; margin-bottom: 12px; }
 .desktop-chips { display: flex; }
@@ -782,6 +815,14 @@ td.mono { font-family: var(--mono); }
   }
 
   .install-inline { display: none; }
+
+  .live-clock {
+    min-width: 0;
+    padding: 6px 8px;
+  }
+
+  .live-clock-date { display: none; }
+  .live-clock-time { font-size: 0.92rem; }
 }
 
 @media (max-width: 420px) {

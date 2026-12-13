@@ -8,6 +8,7 @@ import DevicePanel from './components/DevicePanel';
 import RecordPanel from './components/RecordPanel';
 import NotificationCenter from './components/NotificationCenter';
 import InstallApp from './components/InstallApp';
+import LiveClock from './components/LiveClock';
 import { useSafetySocket } from './hooks/useSafetySocket';
 
 const TITLES = {
@@ -81,6 +82,7 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
+            <LiveClock />
             <div className="chip-row desktop-chips">
               <span className={`chip ${online ? 'ok' : 'warn'}`}>
                 <span className="dot" /> ESP32
