@@ -140,6 +140,11 @@ function startMqtt(io) {
 
   client.on('error', (err) => {
     console.error('[MQTT] Error', err.message);
+    if (/not authorized|bad username|identifier rejected/i.test(err.message)) {
+      console.error(
+        '[MQTT] Fix Render env: MQTT_URL (mqtts://…:8883), MQTT_USERNAME, MQTT_PASSWORD — same as ESP32 / HiveMQ'
+      );
+    }
     stateService.setMqttConnected(false);
   });
 

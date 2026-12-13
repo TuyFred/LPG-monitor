@@ -4,20 +4,30 @@
     "type": "tab",
     "label": "LPG Monitor",
     "disabled": false,
-    "info": "Local live MQTT flows. Node.js also saves history to data/safety.json"
+    "info": "Optional debug view. Live data for the dashboard comes from Node.js MQTT (MQTT_URL env), not this broker alone."
   },
   {
     "id": "mqtt_broker",
     "type": "mqtt-broker",
     "name": "LPG MQTT",
-    "broker": "localhost",
+    "broker": "127.0.0.1",
     "port": "1883",
     "clientid": "nodered-lpg-monitor",
-    "autoConnect": true,
+    "autoConnect": false,
     "usetls": false,
     "protocolVersion": "4",
     "keepalive": "60",
     "cleansession": true
+  },
+  {
+    "id": "comment_setup",
+    "type": "comment",
+    "z": "lpg_tab",
+    "name": "Set broker in Node-RED (same HiveMQ as Render MQTT_URL) then Deploy",
+    "info": "Dashboard live data uses the Express MQTT client. Enable this broker only for side debugging.",
+    "x": 280,
+    "y": 60,
+    "wires": []
   },
   {
     "id": "mqtt_in_all",
@@ -33,7 +43,7 @@
     "rh": 0,
     "inputs": 0,
     "x": 150,
-    "y": 120,
+    "y": 140,
     "wires": [["debug_live"]]
   },
   {
@@ -48,7 +58,7 @@
     "complete": "true",
     "targetType": "full",
     "x": 430,
-    "y": 120,
+    "y": 140,
     "wires": []
   }
 ]
