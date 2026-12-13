@@ -1,4 +1,5 @@
 const STORAGE_KEY = 'lpg_api_base';
+const DEFAULT_CLOUD_API = 'https://lpg-monitor-7tsh.onrender.com';
 
 function trimUrl(value) {
   return String(value || '').trim().replace(/\/$/, '');
@@ -23,31 +24,14 @@ export function isLocalHost() {
   return hostname === 'localhost' || hostname === '127.0.0.1';
 }
 
-/** Vercel / any hosted static UI — needs a public Node.js API for live data. */
-export function isHostedDashboard() {
-  return !isLocalHost();
-}
-
 /**
- * Show Backend URL on Vercel so Socket.IO can reach Node.js.
- * Hidden on localhost (defaults to :4000).
- */
-export function showApiUrlField() {
-  return isHostedDashboard();
-}
-
-/**
- * Local-first API URL:
- * - Vite on :5173 → http://localhost:4000
- * - Served by Express on :4000 → same origin
- * - Vercel → VITE_API_URL or saved Backend URL
+ * API URL:
+ * - Vite local → http://localhost:4000
+ * - Vercel → VITE_API_URL or Render default
  */
 export function getApiBase() {
   const fromEnv = trimUrl(import.meta.env.VITE_API_URL);
   if (fromEnv) return fromEnv;
-
-  const stored = getStoredApiBase();
-  if (stored) return stored;
 
   if (typeof window !== 'undefined') {
     const { hostname, origin, port } = window.location;
@@ -55,8 +39,7 @@ export function getApiBase() {
       if (port === '5173' || port === '4173') return 'http://localhost:4000';
       return origin;
     }
-    // Hosted on Vercel with no env / saved URL yet
-    return '';
+    return getStoredApiBase() || DEFAULT_CLOUD_API;
   }
 
   return 'http://localhost:4000';
@@ -68,6 +51,10 @@ export function getSocketBase() {
   return getApiBase();
 }
 
+export function showApiUrlField() {
+  return false;
+}
+
 export function needsApiUrlInput() {
-  return showApiUrlField() && !getApiBase();
+  return false;
 }

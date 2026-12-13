@@ -61,8 +61,7 @@ export function useAuth() {
     setError('');
     const api = getApiBase();
     if (!api) {
-      const msg =
-        'Set Live backend URL (Node.js). On Vercel the UI alone cannot serve live MQTT data.';
+      const msg = 'API not configured. Set VITE_API_URL for the dashboard build.';
       setError(msg);
       throw new Error(msg);
     }
@@ -75,14 +74,13 @@ export function useAuth() {
         body: JSON.stringify({ email, password }),
       });
     } catch {
-      const msg = `Cannot reach Node.js backend at ${api}. Is it running and exposed (tunnel)?`;
+      const msg = 'Cannot reach the live API. Check that Render is online.';
       setError(msg);
       throw new Error(msg);
     }
 
     if (res.status === 405) {
-      const msg =
-        'That URL is not the Node.js API (405). Use your tunnel / localhost:4000 backend URL, not the Vercel site.';
+      const msg = 'API not reachable (405). Confirm VITE_API_URL points to Render.';
       setError(msg);
       throw new Error(msg);
     }

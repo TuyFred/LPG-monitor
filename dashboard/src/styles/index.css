@@ -767,38 +767,6 @@ td.mono { font-family: var(--mono); }
   background: rgba(148, 163, 184, 0.15);
 }
 
-.login-api {
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  border-radius: 14px;
-  background: rgba(248, 250, 252, 0.7);
-  overflow: hidden;
-}
-
-.login-api-toggle {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  border: 0;
-  background: transparent;
-  padding: 12px 14px;
-  cursor: pointer;
-  color: var(--ink);
-  font-size: 0.82rem;
-  font-weight: 600;
-}
-
-.login-api-meta {
-  color: var(--blue);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.login-api-field {
-  padding: 0 14px 14px;
-}
-
 .login-error {
   padding: 12px 14px;
   border-radius: 12px;
