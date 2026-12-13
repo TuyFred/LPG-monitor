@@ -10,9 +10,43 @@ function randomId() {
   return `req-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 }
 
+function applyLocal(action) {
+  if (action === 'SET_MODE_MANUAL') stateService.updateMode({ mode: 'MANUAL' });
+  if (action === 'SET_MODE_AUTOMATIC') stateService.updateMode({ mode: 'AUTOMATIC' });
+  if (action === 'SERVO_CLOSE') {
+    stateService.updateServo({
+      position: 'CLOSED',
+      angle: 0,
+      demoOnly: true,
+      emergencyOverride: stateService.isEmergencyActive(),
+      ts: Math.floor(Date.now() / 1000),
+    });
+    stateService.state.status.servo = 'CLOSED';
+  }
+  if (action === 'SERVO_OPEN') {
+    stateService.updateServo({
+      position: 'OPEN',
+      angle: 90,
+      demoOnly: true,
+      emergencyOverride: false,
+      ts: Math.floor(Date.now() / 1000),
+    });
+    stateService.state.status.servo = 'OPEN';
+  }
+  if (action === 'SAFETY_RESET') {
+    stateService.state.status.emergency = false;
+    stateService.state.status.gasLeak = false;
+    stateService.state.status.flame = false;
+    stateService.state.status.warning = false;
+    stateService.state.status.condition = 'NORMAL';
+    stateService.state.servo.emergencyOverride = false;
+  }
+}
+
 /**
  * Process authorized demo-servo / mode commands.
  * Emergency rejection is enforced here AND on ESP32.
+ * If MQTT is offline, safe commands still apply locally so the dashboard works for demos.
  */
 function processCommand(mqttPublish, body = {}) {
   const action = String(body.action || '').toUpperCase();
@@ -44,11 +78,10 @@ function processCommand(mqttPublish, body = {}) {
     return result;
   }
 
-  // Backend gate: never forward OPEN during emergency
   if (action === 'SERVO_OPEN' && stateService.isEmergencyActive()) {
     const result = {
       accepted: false,
-      reason: 'Emergency active — OPEN rejected. Demo servo must stay CLOSED.',
+      reason: 'Emergency active',
       action,
       requestId,
     };
@@ -65,7 +98,7 @@ function processCommand(mqttPublish, body = {}) {
   if (action === 'SERVO_OPEN' && stateService.state.mode !== 'MANUAL') {
     const result = {
       accepted: false,
-      reason: 'OPEN only allowed in MANUAL mode',
+      reason: 'Manual mode required',
       action,
       requestId,
     };
@@ -79,6 +112,28 @@ function processCommand(mqttPublish, body = {}) {
     return result;
   }
 
+  if (action === 'SAFETY_RESET' && stateService.isEmergencyActive()) {
+    // Allow reset from dashboard when sensors no longer report fire/gas in live state,
+    // but block if flame/gas still active.
+    const st = stateService.state.status;
+    if (st.flame || st.gasLeak) {
+      const result = {
+        accepted: false,
+        reason: 'Sensors still unsafe',
+        action,
+        requestId,
+      };
+      historyService.insertCommand({
+        action,
+        source,
+        accepted: false,
+        reason: result.reason,
+        payload: body,
+      });
+      return result;
+    }
+  }
+
   const payload = {
     action,
     source,
@@ -88,26 +143,26 @@ function processCommand(mqttPublish, body = {}) {
 
   const published = mqttPublish(config.topics.command, payload, { qos: 1, retain: false });
 
+  applyLocal(action);
+
   if (!published) {
     const result = {
-      accepted: false,
-      reason: 'MQTT not connected — command not sent',
+      accepted: true,
+      reason: 'Applied locally (MQTT offline)',
       action,
       requestId,
+      offline: true,
+      payload,
     };
     historyService.insertCommand({
       action,
       source,
-      accepted: false,
+      accepted: true,
       reason: result.reason,
       payload,
     });
     return result;
   }
-
-  // Optimistic local mode update for UI responsiveness
-  if (action === 'SET_MODE_MANUAL') stateService.updateMode({ mode: 'MANUAL' });
-  if (action === 'SET_MODE_AUTOMATIC') stateService.updateMode({ mode: 'AUTOMATIC' });
 
   historyService.insertCommand({
     action,
@@ -119,7 +174,7 @@ function processCommand(mqttPublish, body = {}) {
 
   return {
     accepted: true,
-    reason: 'Forwarded to ESP32 (device has final authority)',
+    reason: 'Forwarded to ESP32',
     action,
     requestId,
     payload,

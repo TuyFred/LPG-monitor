@@ -5,6 +5,9 @@ import SensorPanel from './components/SensorPanel';
 import ServoPanel from './components/ServoPanel';
 import AlarmPanel from './components/AlarmPanel';
 import DevicePanel from './components/DevicePanel';
+import RecordPanel from './components/RecordPanel';
+import NotificationCenter from './components/NotificationCenter';
+import InstallApp from './components/InstallApp';
 import { useSafetySocket } from './hooks/useSafetySocket';
 
 const TITLES = {
@@ -12,11 +15,21 @@ const TITLES = {
   sensors: 'Sensors',
   control: 'Control',
   alarms: 'Alarms',
+  record: 'Record',
   device: 'Device',
 };
 
+const MOBILE_NAV = [
+  { id: 'overview', label: 'Home', ico: '◉' },
+  { id: 'sensors', label: 'Sensors', ico: '◍' },
+  { id: 'control', label: 'Control', ico: '◎' },
+  { id: 'record', label: 'Record', ico: '☰' },
+  { id: 'alarms', label: 'Alarms', ico: '⚠' },
+];
+
 export default function App() {
   const [page, setPage] = useState('overview');
+  const [menuOpen, setMenuOpen] = useState(false);
   const {
     connected,
     state,
@@ -25,6 +38,9 @@ export default function App() {
     analytics,
     mqSeries,
     toast,
+    notifications,
+    markNotificationsRead,
+    clearNotifications,
     sendCommand,
   } = useSafetySocket();
 
@@ -42,26 +58,63 @@ export default function App() {
 
   return (
     <div className="shell">
-      <Sidebar active={page} onSelect={setPage} online={online} />
+      <Sidebar
+        active={page}
+        onSelect={setPage}
+        online={online}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+      />
 
       <main className="main">
         <header className="topbar">
-          <h2>{TITLES[page]}</h2>
-          <div className="chip-row">
-            <span className={`chip ${online ? 'ok' : 'warn'}`}>
-              <span className="dot" /> ESP32
-            </span>
-            <span className={`chip ${state.mqttConnected ? 'ok' : 'warn'}`}>
-              <span className="dot" /> MQTT
-            </span>
-            <span className={`chip ${connected ? 'ok' : 'warn'}`}>
-              <span className="dot" /> UI
-            </span>
-            <span className={`chip ${statusBadge}`}>
-              <span className="dot" /> {condition}
-            </span>
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="icon-btn menu-btn"
+              aria-label="Menu"
+              onClick={() => setMenuOpen(true)}
+            >
+              ☰
+            </button>
+            <h2>{TITLES[page]}</h2>
+          </div>
+
+          <div className="topbar-right">
+            <div className="chip-row desktop-chips">
+              <span className={`chip ${online ? 'ok' : 'warn'}`}>
+                <span className="dot" /> ESP32
+              </span>
+              <span className={`chip ${state.mqttConnected ? 'ok' : 'warn'}`}>
+                <span className="dot" /> MQTT
+              </span>
+              <span className={`chip ${connected ? 'ok' : 'warn'}`}>
+                <span className="dot" /> UI
+              </span>
+              <span className={`chip ${statusBadge}`}>
+                <span className="dot" /> {condition}
+              </span>
+            </div>
+            <InstallApp compact />
+            <NotificationCenter
+              items={notifications}
+              onClear={clearNotifications}
+              onMarkRead={markNotificationsRead}
+            />
           </div>
         </header>
+
+        <div className={`chip-row mobile-chips`}>
+          <span className={`chip ${statusBadge}`}>
+            <span className="dot" /> {condition}
+          </span>
+          <span className={`chip ${online ? 'ok' : 'warn'}`}>
+            <span className="dot" /> ESP32
+          </span>
+          <span className={`chip ${state.mqttConnected ? 'ok' : 'warn'}`}>
+            <span className="dot" /> MQTT
+          </span>
+        </div>
 
         {toast && (
           <div className={`toast toast-${toast.tone || 'info'}`} role="status">
@@ -73,14 +126,27 @@ export default function App() {
           <OverviewPanel state={state} mqSeries={mqSeries} analytics={analytics} />
         )}
         {page === 'sensors' && <SensorPanel state={state} mqSeries={mqSeries} />}
-        {page === 'control' && (
-          <ServoPanel state={state} commands={commands} sendCommand={sendCommand} />
-        )}
+        {page === 'control' && <ServoPanel state={state} sendCommand={sendCommand} />}
         {page === 'alarms' && <AlarmPanel state={state} alarms={alarms} />}
+        {page === 'record' && <RecordPanel commands={commands} alarms={alarms} />}
         {page === 'device' && (
           <DevicePanel state={state} socketConnected={connected} />
         )}
       </main>
+
+      <nav className="bottom-nav" aria-label="Mobile">
+        {MOBILE_NAV.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`bottom-item ${page === item.id ? 'active' : ''}`}
+            onClick={() => setPage(item.id)}
+          >
+            <span>{item.ico}</span>
+            <small>{item.label}</small>
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }

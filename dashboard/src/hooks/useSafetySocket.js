@@ -32,6 +32,8 @@ function showBrowserNotification(title, body, tag) {
     const n = new Notification(title, {
       body,
       tag: tag || 'lpg-monitor',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
       renotify: true,
     });
     setTimeout(() => n.close(), 6000);
@@ -71,13 +73,33 @@ export function useSafetySocket() {
   const [analytics, setAnalytics] = useState(null);
   const [mqSeries, setMqSeries] = useState({ mq2: [], mq6: [], labels: [] });
   const [toast, setToast] = useState(null);
+  const [notifications, setNotifications] = useState([]);
   const toastTimer = useRef(null);
+  const idRef = useRef(1);
+
+  const pushNotification = useCallback((title, message, tone = 'info') => {
+    const item = {
+      id: idRef.current++,
+      title,
+      message,
+      tone,
+      ts: Date.now(),
+      read: false,
+    };
+    setNotifications((prev) => [item, ...prev].slice(0, 40));
+  }, []);
 
   const pushToast = useCallback((message, tone = 'info') => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToast({ message, tone });
-    toastTimer.current = setTimeout(() => setToast(null), 4500);
+    toastTimer.current = setTimeout(() => setToast(null), 3500);
   }, []);
+
+  const markNotificationsRead = useCallback(() => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  }, []);
+
+  const clearNotifications = useCallback(() => setNotifications([]), []);
 
   useEffect(() => {
     if ('Notification' in window && Notification.permission === 'default') {
@@ -118,6 +140,7 @@ export function useSafetySocket() {
         alarm.type === 'FIRE';
       const text = `${alarm.type}: ${alarm.message || alarm.severity || ''}`;
       pushToast(text, critical ? 'danger' : 'warn');
+      pushNotification('Alarm', text, critical ? 'danger' : 'warn');
       showBrowserNotification('LPG Monitor', text, `alarm-${alarm.type}`);
       if (critical) playAlertBeep();
       fetch(`${API_URL}/api/analytics`)
@@ -139,10 +162,9 @@ export function useSafetySocket() {
           ...prev,
         ].slice(0, 50)
       );
-      pushToast(
-        cmd.accepted ? `${cmd.action} OK` : `${cmd.action} rejected`,
-        cmd.accepted ? 'info' : 'warn'
-      );
+      const msg = cmd.accepted ? `${cmd.action} OK` : `${cmd.action} rejected`;
+      pushToast(msg, cmd.accepted ? 'info' : 'warn');
+      pushNotification('Command', cmd.reason || msg, cmd.accepted ? 'info' : 'warn');
     });
 
     fetch(`${API_URL}/api/state`)
@@ -169,7 +191,7 @@ export function useSafetySocket() {
       socket.disconnect();
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, [pushToast]);
+  }, [pushToast, pushNotification]);
 
   const seedSeries = (rows) => {
     const mq2 = [];
@@ -218,10 +240,12 @@ export function useSafetySocket() {
             result.accepted ? `${result.action} OK` : `${result.action} rejected`,
             result.accepted ? 'info' : 'warn'
           );
+          pushNotification('Command', result.reason || result.action, result.accepted ? 'info' : 'warn');
+          return fetch(`${API_URL}/api/state`).then((r) => r.json()).then(setState);
         })
         .catch(() => pushToast('Backend unreachable', 'danger'));
     },
-    [pushToast]
+    [pushToast, pushNotification]
   );
 
   return {
@@ -232,6 +256,9 @@ export function useSafetySocket() {
     analytics,
     mqSeries,
     toast,
+    notifications,
+    markNotificationsRead,
+    clearNotifications,
     sendCommand,
   };
 }
