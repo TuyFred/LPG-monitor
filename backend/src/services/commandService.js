@@ -10,7 +10,13 @@ function randomId() {
   return `req-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 }
 
-function applyLocal(action) {
+function clampInt(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function applyLocal(action, body = {}) {
   if (action === 'SET_MODE_MANUAL') {
     stateService.updateMode({ mode: 'MANUAL' });
     stateService.state.status.mode = 'MANUAL';
@@ -63,10 +69,19 @@ function applyLocal(action) {
       detected: false,
     };
   }
+  if (action === 'SET_THRESHOLDS' || action === 'SET_CALIBRATION') {
+    stateService.updateCalibration({
+      mq2Warn: body.mq2Warn,
+      mq2Alarm: body.mq2Alarm,
+      mq6Warn: body.mq6Warn,
+      mq6Alarm: body.mq6Alarm,
+      buzzerHz: body.buzzerHz,
+    });
+  }
 }
 
 /**
- * Process authorized demo-servo / mode commands.
+ * Process authorized demo-servo / mode / calibration commands.
  * Emergency rejection is enforced here AND on ESP32.
  * If MQTT is offline, safe commands still apply locally so the dashboard works for demos.
  */
@@ -81,6 +96,9 @@ function processCommand(mqttPublish, body = {}) {
     'SET_MODE_AUTOMATIC',
     'SET_MODE_MANUAL',
     'SAFETY_RESET',
+    'SET_THRESHOLDS',
+    'SET_CALIBRATION',
+    'TEST_BUZZER',
   ]);
 
   if (!allowed.has(action)) {
@@ -158,6 +176,7 @@ function processCommand(mqttPublish, body = {}) {
     }
   }
 
+  const cal = stateService.state.calibration || {};
   const payload = {
     action,
     source,
@@ -165,10 +184,20 @@ function processCommand(mqttPublish, body = {}) {
     ts: Math.floor(Date.now() / 1000),
   };
 
-  // Always try MQTT first so ESP32 clears its latch
+  if (action === 'SET_THRESHOLDS' || action === 'SET_CALIBRATION') {
+    payload.mq2Warn = clampInt(body.mq2Warn, 50, 4000, cal.mq2Warn ?? 1400);
+    payload.mq2Alarm = clampInt(body.mq2Alarm, 50, 4000, cal.mq2Alarm ?? 2200);
+    payload.mq6Warn = clampInt(body.mq6Warn, 50, 4000, cal.mq6Warn ?? 1400);
+    payload.mq6Alarm = clampInt(body.mq6Alarm, 50, 4000, cal.mq6Alarm ?? 2200);
+    payload.buzzerHz = clampInt(body.buzzerHz, 500, 6000, cal.buzzerHz ?? 3000);
+    if (payload.mq2Alarm < payload.mq2Warn + 50) payload.mq2Alarm = payload.mq2Warn + 50;
+    if (payload.mq6Alarm < payload.mq6Warn + 50) payload.mq6Alarm = payload.mq6Warn + 50;
+  }
+
+  // Always try MQTT first so ESP32 clears its latch / applies calibration
   const published = mqttPublish(config.topics.command, payload, { qos: 1, retain: false });
 
-  applyLocal(action);
+  applyLocal(action, payload);
 
   if (!published) {
     const result = {
@@ -193,13 +222,19 @@ function processCommand(mqttPublish, body = {}) {
     action,
     source,
     accepted: true,
-    reason: 'Forwarded to ESP32',
+    reason:
+      action === 'SET_THRESHOLDS' || action === 'SET_CALIBRATION'
+        ? 'Thresholds forwarded to ESP32'
+        : 'Forwarded to ESP32',
     payload,
   });
 
   return {
     accepted: true,
-    reason: 'Forwarded to ESP32',
+    reason:
+      action === 'SET_THRESHOLDS' || action === 'SET_CALIBRATION'
+        ? 'Thresholds forwarded to ESP32'
+        : 'Forwarded to ESP32',
     action,
     requestId,
     payload,

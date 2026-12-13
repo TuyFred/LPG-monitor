@@ -42,10 +42,30 @@ const state = {
     ts: null,
   },
   mode: 'AUTOMATIC',
+  calibration: {
+    mq2Warn: 1400,
+    mq2Alarm: 2200,
+    mq6Warn: 1400,
+    mq6Alarm: 2200,
+    buzzerHz: 3000,
+    updatedAt: null,
+  },
 };
 
 function touch() {
   state.lastUpdate = new Date().toISOString();
+}
+
+function updateCalibration(payload = {}) {
+  const next = { ...state.calibration };
+  if (payload.mq2Warn != null) next.mq2Warn = Number(payload.mq2Warn);
+  if (payload.mq2Alarm != null) next.mq2Alarm = Number(payload.mq2Alarm);
+  if (payload.mq6Warn != null) next.mq6Warn = Number(payload.mq6Warn);
+  if (payload.mq6Alarm != null) next.mq6Alarm = Number(payload.mq6Alarm);
+  if (payload.buzzerHz != null) next.buzzerHz = Number(payload.buzzerHz);
+  next.updatedAt = new Date().toISOString();
+  state.calibration = next;
+  touch();
 }
 
 function setMqttConnected(connected) {
@@ -92,6 +112,9 @@ function updateStatus(payload) {
     warmup: Boolean(payload.warmup),
     smokeHigh: Boolean(payload.smokeHigh),
     gasHigh: Boolean(payload.gasHigh),
+    mq2Valid: payload.mq2Valid,
+    mq6Valid: payload.mq6Valid,
+    buzzerOk: payload.buzzerOk,
     mode: payload.mode || state.mode,
     servo: payload.servo || state.servo.position,
     ts: payload.ts ?? null,
@@ -104,6 +127,16 @@ function updateStatus(payload) {
       detected: payload.flame,
       ts: payload.ts ?? state.sensors.flame.ts,
     };
+  }
+  // Mirror live ESP calibration into dashboard Device controls
+  if (
+    payload.mq2Warn != null ||
+    payload.mq2Alarm != null ||
+    payload.mq6Warn != null ||
+    payload.mq6Alarm != null ||
+    payload.buzzerHz != null
+  ) {
+    updateCalibration(payload);
   }
   touch();
 }
@@ -141,6 +174,15 @@ function updateDevice(payload) {
     lastHeartbeat: now,
   };
   state.systemOnline = true;
+  if (
+    payload.mq2Warn != null ||
+    payload.mq2Alarm != null ||
+    payload.mq6Warn != null ||
+    payload.mq6Alarm != null ||
+    payload.buzzerHz != null
+  ) {
+    updateCalibration(payload);
+  }
   touch();
 }
 
@@ -180,6 +222,7 @@ module.exports = {
   updateServo,
   updateMode,
   updateDevice,
+  updateCalibration,
   refreshDeviceOnline,
   isEmergencyActive,
   getSnapshot,

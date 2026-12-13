@@ -1512,6 +1512,90 @@ td.mono { font-family: var(--mono); }
   gap: 6px;
 }
 
+.device-layout {
+  display: grid;
+  gap: 10px;
+}
+
+.cal-panel .hint {
+  margin-bottom: 8px;
+}
+
+.cal-alerts {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.cal-alerts li {
+  font-size: 0.72rem;
+  color: var(--amber);
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.cal-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.cal-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.cal-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cal-label strong {
+  font-size: 0.78rem;
+}
+
+.cal-label span {
+  font-size: 0.68rem;
+  color: var(--ink-soft);
+}
+
+.cal-controls {
+  display: grid;
+  grid-template-columns: 36px 1fr 36px;
+  gap: 4px;
+  align-items: center;
+}
+
+.cal-controls input {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 8px;
+  font: inherit;
+  font-size: 0.82rem;
+  background: rgba(255, 255, 255, 0.7);
+  color: var(--ink);
+}
+
+.cal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+@media (max-width: 700px) {
+  .cal-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .btn-sm {
   padding: 8px 6px;
   font-size: 0.78rem;

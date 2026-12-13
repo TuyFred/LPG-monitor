@@ -19,6 +19,7 @@
 #include <PubSubClient.h>
 #include <ESP32Servo.h>
 #include <ArduinoJson.h>
+#include <Preferences.h>
 
 // -----------------------------------------------------------------------------
 // USER CONFIGURATION
@@ -59,23 +60,21 @@ const char* TOPIC_COMMAND = "gas-safety/esp32-01/command";
 // Require N samples before latching flame (stops false red from noise/wiring)
 #define FLAME_CONFIRM_SAMPLES 3
 
-// Buzzer: drive with PWM frequency (Hz, not MHz) — loud piezo range ~2.5–4 kHz.
-// Most modules need a tone; DC HIGH alone is often silent.
-// If still silent after upload: try BUZZER_ACTIVE_HIGH 0, or swap GND/VCC on the module.
-#define BUZZER_PASSIVE 1
-#define BUZZER_ACTIVE_HIGH 1
-#define BUZZER_LEDC_CH 4
+// Buzzer: PWM tone in Hz (not MHz). Channel 6 avoids ESP32Servo timers 0/1.
+// If silent: check GPIO19↔buzzer SIG, shared GND, module VCC. Dashboard can TEST_BUZZER.
+#define BUZZER_LEDC_CH 6
 #define BUZZER_LEDC_RES 10
-#define BUZZER_TONE_HZ 3000
-#define BUZZER_TONE_HI_HZ 3800
-#define BUZZER_DUTY 512   // ~50% of 10-bit → louder square wave
+#define BUZZER_TONE_DEFAULT 3000
+#define BUZZER_TONE_HI_DEFAULT 3800
+#define BUZZER_DUTY 700   // ~70% of 10-bit — louder
 
-// MQ-2 ≈ smoke / LPG / CO mix · MQ-6 ≈ LPG/propane (relative ADC, not ppm)
-// Idle after warm-up is often ~200–1200. Raise/lower to match your modules.
-#define MQ2_WARN_THRESHOLD 1400
-#define MQ2_ALARM_THRESHOLD 2200
-#define MQ6_WARN_THRESHOLD 1400
-#define MQ6_ALARM_THRESHOLD 2200
+// Defaults — live values are runtime + saved in NVS; change from dashboard Device page
+#define MQ2_WARN_DEFAULT 1400
+#define MQ2_ALARM_DEFAULT 2200
+#define MQ6_WARN_DEFAULT 1400
+#define MQ6_ALARM_DEFAULT 2200
+#define MQ_MIN_THRESHOLD 50
+#define MQ_MAX_THRESHOLD 4000
 
 #define SENSOR_WARMUP_MS 10000UL
 #define SAMPLE_INTERVAL_MS 400UL
@@ -108,6 +107,7 @@ enum ServoPosition { SERVO_CLOSED = 0, SERVO_OPEN = 1 };
 Servo demoServo;
 WiFiClient wifiPlain;
 PubSubClient mqttClient(wifiPlain);
+Preferences prefs;
 
 OperatingMode operatingMode = MODE_AUTOMATIC;
 SafetyCondition condition = COND_WARMUP;
@@ -120,6 +120,16 @@ bool flameRaw = false;
 bool warningActive = false;
 bool sensorFault = false;
 bool mqttConnected = false;
+bool buzzerHardwareOk = true;
+bool buzzerPwmReady = false;
+
+// Live detection levels (editable from dashboard → SET_THRESHOLDS)
+int thrMq2Warn = MQ2_WARN_DEFAULT;
+int thrMq2Alarm = MQ2_ALARM_DEFAULT;
+int thrMq6Warn = MQ6_WARN_DEFAULT;
+int thrMq6Alarm = MQ6_ALARM_DEFAULT;
+int buzzerToneHz = BUZZER_TONE_DEFAULT;
+int buzzerToneHiHz = BUZZER_TONE_HI_DEFAULT;
 
 int mq2Raw = 0;
 int mq6Raw = 0;
@@ -162,15 +172,20 @@ void publishDeviceHeartbeat();
 void setDemoServo(ServoPosition pos);
 void forceServoClosed(const char* reason);
 void openServoIfAutoSafe(const char* reason);
+void loadCalibration();
+void saveCalibration();
+bool applyThresholds(int w2, int a2, int w6, int a6, int toneHz);
 void buzzerSetupPwm();
-void buzzerToneHz(uint16_t hz);
+void buzzerToneAt(uint16_t hz);
 void buzzerWrite(bool on);
 void buzzerStartAlarm();
 void buzzerStop();
+void buzzerBitBangBurst(uint16_t hz, unsigned long ms);
 void actuatorSelfTest();
 void processCommand(const String& json);
 bool sensorsAreSafeForReset();
 bool inWarmup();
+int clampThreshold(int v);
 const char* conditionToString(SafetyCondition c);
 const char* modeToString(OperatingMode m);
 const char* servoToString(ServoPosition p);
@@ -182,9 +197,11 @@ void setup() {
   Serial.println(F("=== Smart Gas Safety Demo (ESP32) ==="));
   Serial.println(F("DEMO SERVO ONLY — never control a live LPG regulator."));
   Serial.println(F("AUTO: servo OPEN when safe, CLOSED on detect + loud buzzer"));
+  Serial.println(F("Calibration: edit MQ warn/alarm from dashboard Device page"));
 
   bootMs = millis();
   setupPins();
+  loadCalibration();
   buzzerSetupPwm();
   setupServoSafeClosed();
   actuatorSelfTest();
@@ -263,47 +280,116 @@ void setupPins() {
   digitalWrite(PIN_LED_RED, LOW);
 }
 
-void buzzerSetupPwm() {
-#if BUZZER_PASSIVE
-  // ESP32 LEDC square wave — much louder/reliable than digitalWrite or tone()
-  ledcSetup(BUZZER_LEDC_CH, BUZZER_TONE_HZ, BUZZER_LEDC_RES);
-  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
-  ledcWrite(BUZZER_LEDC_CH, 0);
-#else
-  pinMode(PIN_BUZZER, OUTPUT);
-  digitalWrite(PIN_BUZZER, BUZZER_ACTIVE_HIGH ? LOW : HIGH);
-#endif
+int clampThreshold(int v) {
+  if (v < MQ_MIN_THRESHOLD) return MQ_MIN_THRESHOLD;
+  if (v > MQ_MAX_THRESHOLD) return MQ_MAX_THRESHOLD;
+  return v;
 }
 
-void buzzerToneHz(uint16_t hz) {
-#if BUZZER_PASSIVE
+void loadCalibration() {
+  prefs.begin("lpg-cal", true);
+  thrMq2Warn = clampThreshold(prefs.getInt("mq2w", MQ2_WARN_DEFAULT));
+  thrMq2Alarm = clampThreshold(prefs.getInt("mq2a", MQ2_ALARM_DEFAULT));
+  thrMq6Warn = clampThreshold(prefs.getInt("mq6w", MQ6_WARN_DEFAULT));
+  thrMq6Alarm = clampThreshold(prefs.getInt("mq6a", MQ6_ALARM_DEFAULT));
+  buzzerToneHz = prefs.getInt("bzhz", BUZZER_TONE_DEFAULT);
+  prefs.end();
+  if (buzzerToneHz < 500) buzzerToneHz = BUZZER_TONE_DEFAULT;
+  if (buzzerToneHz > 6000) buzzerToneHz = 6000;
+  buzzerToneHiHz = buzzerToneHz + 800;
+  if (thrMq2Alarm < thrMq2Warn + 50) thrMq2Alarm = thrMq2Warn + 50;
+  if (thrMq6Alarm < thrMq6Warn + 50) thrMq6Alarm = thrMq6Warn + 50;
+  Serial.print(F("CAL loaded MQ2 warn/alarm="));
+  Serial.print(thrMq2Warn);
+  Serial.print('/');
+  Serial.print(thrMq2Alarm);
+  Serial.print(F(" MQ6="));
+  Serial.print(thrMq6Warn);
+  Serial.print('/');
+  Serial.print(thrMq6Alarm);
+  Serial.print(F(" buzzerHz="));
+  Serial.println(buzzerToneHz);
+}
+
+void saveCalibration() {
+  prefs.begin("lpg-cal", false);
+  prefs.putInt("mq2w", thrMq2Warn);
+  prefs.putInt("mq2a", thrMq2Alarm);
+  prefs.putInt("mq6w", thrMq6Warn);
+  prefs.putInt("mq6a", thrMq6Alarm);
+  prefs.putInt("bzhz", buzzerToneHz);
+  prefs.end();
+  Serial.println(F("CAL saved to flash (NVS)"));
+}
+
+bool applyThresholds(int w2, int a2, int w6, int a6, int toneHz) {
+  thrMq2Warn = clampThreshold(w2);
+  thrMq2Alarm = clampThreshold(a2);
+  thrMq6Warn = clampThreshold(w6);
+  thrMq6Alarm = clampThreshold(a6);
+  if (thrMq2Alarm < thrMq2Warn + 50) thrMq2Alarm = thrMq2Warn + 50;
+  if (thrMq6Alarm < thrMq6Warn + 50) thrMq6Alarm = thrMq6Warn + 50;
+  if (toneHz >= 500 && toneHz <= 6000) {
+    buzzerToneHz = toneHz;
+    buzzerToneHiHz = buzzerToneHz + 800;
+  }
+  saveCalibration();
+  return true;
+}
+
+void buzzerSetupPwm() {
+  pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, LOW);
+  // LEDC channel 6 — keep away from ESP32Servo timers
+  ledcSetup(BUZZER_LEDC_CH, buzzerToneHz, BUZZER_LEDC_RES);
+  ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
+  ledcWrite(BUZZER_LEDC_CH, 0);
+  buzzerPwmReady = true;
+  buzzerHardwareOk = true;
+}
+
+void buzzerBitBangBurst(uint16_t hz, unsigned long ms) {
+  if (hz < 200) hz = 200;
+  unsigned long halfUs = 500000UL / hz;
+  if (halfUs < 80) halfUs = 80;
+  unsigned long endMs = millis() + ms;
+  // Detach PWM briefly so GPIO bit-bang works on stubborn modules
+  if (buzzerPwmReady) {
+    ledcWrite(BUZZER_LEDC_CH, 0);
+  }
+  pinMode(PIN_BUZZER, OUTPUT);
+  while (millis() < endMs) {
+    digitalWrite(PIN_BUZZER, HIGH);
+    delayMicroseconds(halfUs);
+    digitalWrite(PIN_BUZZER, LOW);
+    delayMicroseconds(halfUs);
+  }
+  if (buzzerPwmReady) {
+    ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
+    ledcWrite(BUZZER_LEDC_CH, 0);
+  }
+}
+
+void buzzerToneAt(uint16_t hz) {
+  if (!buzzerPwmReady) {
+    pinMode(PIN_BUZZER, OUTPUT);
+    digitalWrite(PIN_BUZZER, hz > 0 ? HIGH : LOW);
+    return;
+  }
   if (hz == 0) {
     ledcWriteTone(BUZZER_LEDC_CH, 0);
     ledcWrite(BUZZER_LEDC_CH, 0);
+    digitalWrite(PIN_BUZZER, LOW);
     return;
   }
-  // Re-setup frequency then 50% duty — loud square wave on piezo / passive modules
   ledcSetup(BUZZER_LEDC_CH, hz, BUZZER_LEDC_RES);
   ledcAttachPin(PIN_BUZZER, BUZZER_LEDC_CH);
   ledcWrite(BUZZER_LEDC_CH, BUZZER_DUTY);
-#else
-  (void)hz;
-  bool level = BUZZER_ACTIVE_HIGH;
-  digitalWrite(PIN_BUZZER, level ? HIGH : LOW);
-#endif
 }
 
 void buzzerWrite(bool on) {
-#if BUZZER_PASSIVE
-  if (on) {
-    buzzerToneHz(BUZZER_TONE_HZ);
-  } else {
-    buzzerToneHz(0);
-  }
-#else
-  bool level = BUZZER_ACTIVE_HIGH ? on : !on;
-  digitalWrite(PIN_BUZZER, level ? HIGH : LOW);
-#endif
+  if (on) buzzerToneAt((uint16_t)buzzerToneHz);
+  else buzzerToneAt(0);
 }
 
 void buzzerStop() {
@@ -314,8 +400,9 @@ void buzzerStop() {
 void buzzerStartAlarm() {
   buzzerStartMs = millis();
   buzzerActive = true;
-  buzzerToneHz(BUZZER_TONE_HI_HZ);
-  Serial.println(F("BUZZER ON (loud siren ~12s)"));
+  buzzerToneAt((uint16_t)buzzerToneHiHz);
+  Serial.print(F("BUZZER ON siren Hz="));
+  Serial.println(buzzerToneHz);
 }
 
 void setupServoSafeClosed() {
@@ -367,23 +454,24 @@ void openServoIfAutoSafe(const char* reason) {
 }
 
 void actuatorSelfTest() {
-  Serial.println(F("Self-test: loud buzzer siren..."));
+  Serial.println(F("Self-test: buzzer PWM then bit-bang fallback..."));
   digitalWrite(PIN_LED_RED, HIGH);
-  buzzerToneHz(BUZZER_TONE_HZ);
-  delay(350);
-  buzzerToneHz(BUZZER_TONE_HI_HZ);
-  delay(350);
-  buzzerToneHz(BUZZER_TONE_HZ);
-  delay(350);
-  buzzerToneHz(0);
+  buzzerToneAt((uint16_t)buzzerToneHz);
+  delay(400);
+  buzzerToneAt((uint16_t)buzzerToneHiHz);
+  delay(400);
+  buzzerToneAt(0);
+  // If PWM was silent, bit-bang still drives many active/passive modules
+  buzzerBitBangBurst((uint16_t)buzzerToneHz, 350);
+  buzzerBitBangBurst((uint16_t)buzzerToneHiHz, 350);
   digitalWrite(PIN_LED_RED, LOW);
 
   Serial.println(F("Self-test: servo OPEN then CLOSED..."));
   setDemoServo(SERVO_OPEN);
   delay(700);
   forceServoClosed("self-test done");
-  Serial.println(F("If you heard a loud tone + saw servo move, wiring is OK."));
-  Serial.println(F("If silent: check GPIO19→buzzer I/O, GND shared, 5V/3.3V power."));
+  Serial.println(F("If you heard tone + saw servo move, wiring is OK."));
+  Serial.println(F("If silent: GPIO19 SIG, common GND, buzzer VCC powered."));
 }
 
 void buildMqttClientId() {
@@ -523,14 +611,16 @@ void sampleSensors() {
   }
   mq2Raw = (int)(sum2 / 8);
   mq6Raw = (int)(sum6 / 8);
-  mq2Valid = true;
-  mq6Valid = true;
   mq2Level = normalizeAdc(mq2Raw);
   mq6Level = normalizeAdc(mq6Raw);
-  sensorFault = false;
 
-  smokeHigh = mq2Raw >= MQ2_ALARM_THRESHOLD;
-  gasHigh = mq6Raw >= MQ6_ALARM_THRESHOLD;
+  // After warm-up: stuck 0 / rail often means wiring / sensor power fault
+  mq2Valid = inWarmup() || (mq2Raw > 20 && mq2Raw < 4090);
+  mq6Valid = inWarmup() || (mq6Raw > 20 && mq6Raw < 4090);
+  sensorFault = !inWarmup() && (!mq2Valid || !mq6Valid);
+
+  smokeHigh = mq2Raw >= thrMq2Alarm;
+  gasHigh = mq6Raw >= thrMq6Alarm;
 
   int flameReading = digitalRead(PIN_FLAME);
 #if FLAME_ACTIVE_LOW
@@ -552,10 +642,9 @@ bool inWarmup() {
 }
 
 bool environmentIsSafe() {
-  if (sensorFault) return false;
   if (flameActive) return false;
-  if (mq2Raw >= MQ2_WARN_THRESHOLD) return false;
-  if (mq6Raw >= MQ6_WARN_THRESHOLD) return false;
+  if (mq2Raw >= thrMq2Warn) return false;
+  if (mq6Raw >= thrMq6Warn) return false;
   return true;
 }
 
@@ -592,10 +681,10 @@ void evaluateSafety() {
     return;
   }
 
-  const bool smokeWarn = mq2Raw >= MQ2_WARN_THRESHOLD;
-  const bool gasWarn = mq6Raw >= MQ6_WARN_THRESHOLD;
-  const bool smokeAlarm = mq2Raw >= MQ2_ALARM_THRESHOLD;
-  const bool gasAlarm = mq6Raw >= MQ6_ALARM_THRESHOLD;
+  const bool smokeWarn = mq2Raw >= thrMq2Warn;
+  const bool gasWarn = mq6Raw >= thrMq6Warn;
+  const bool smokeAlarm = mq2Raw >= thrMq2Alarm;
+  const bool gasAlarm = mq6Raw >= thrMq6Alarm;
   const bool anyWarn = smokeWarn || gasWarn;
   const bool anyGasCritical = smokeAlarm || gasAlarm;
 
@@ -706,7 +795,12 @@ void applyActuators() {
     } else {
       // Alternating siren frequencies — easier to hear than a single soft beep
       unsigned long phase = elapsed % 400UL;
-      buzzerToneHz(phase < 200UL ? BUZZER_TONE_HZ : BUZZER_TONE_HI_HZ);
+      uint16_t hz = phase < 200UL ? (uint16_t)buzzerToneHz : (uint16_t)buzzerToneHiHz;
+      buzzerToneAt(hz);
+      // Extra short bit-bang every ~1s so active buzzers still scream if PWM is quiet
+      if ((elapsed % 1000UL) < 40UL) {
+        buzzerBitBangBurst(hz, 35);
+      }
     }
   }
 
@@ -728,8 +822,8 @@ void applyActuators() {
 bool sensorsAreSafeForReset() {
   if (inWarmup()) return false;
   if (flameActive) return false;
-  if (mq2Raw >= MQ2_ALARM_THRESHOLD) return false;
-  if (mq6Raw >= MQ6_ALARM_THRESHOLD) return false;
+  if (mq2Raw >= thrMq2Alarm) return false;
+  if (mq6Raw >= thrMq6Alarm) return false;
   return true;
 }
 
@@ -758,7 +852,7 @@ void handleLocalResetButton() {
 }
 
 void processCommand(const String& json) {
-  StaticJsonDocument<384> doc;
+  StaticJsonDocument<512> doc;
   DeserializationError err = deserializeJson(doc, json);
   if (err) {
     Serial.println(F("Bad command JSON"));
@@ -768,6 +862,45 @@ void processCommand(const String& json) {
   const char* action = doc["action"] | "";
   String act = String(action);
   act.toUpperCase();
+
+  if (act == "SET_THRESHOLDS" || act == "SET_CALIBRATION") {
+    int w2 = doc["mq2Warn"] | thrMq2Warn;
+    int a2 = doc["mq2Alarm"] | thrMq2Alarm;
+    int w6 = doc["mq6Warn"] | thrMq6Warn;
+    int a6 = doc["mq6Alarm"] | thrMq6Alarm;
+    int tone = doc["buzzerHz"] | buzzerToneHz;
+    applyThresholds(w2, a2, w6, a6, tone);
+    char msg[140];
+    snprintf(
+        msg,
+        sizeof(msg),
+        "Thresholds saved MQ2 %d/%d MQ6 %d/%d buzzer=%dHz",
+        thrMq2Warn,
+        thrMq2Alarm,
+        thrMq6Warn,
+        thrMq6Alarm,
+        buzzerToneHz
+    );
+    publishAlarm("CALIBRATION", "INFO", msg);
+    Serial.println(msg);
+    publishTelemetry(true);
+    return;
+  }
+
+  if (act == "TEST_BUZZER") {
+    Serial.println(F("TEST_BUZZER from dashboard"));
+    digitalWrite(PIN_LED_RED, HIGH);
+    buzzerToneAt((uint16_t)buzzerToneHz);
+    delay(500);
+    buzzerToneAt((uint16_t)buzzerToneHiHz);
+    delay(500);
+    buzzerToneAt(0);
+    buzzerBitBangBurst((uint16_t)buzzerToneHz, 400);
+    digitalWrite(PIN_LED_RED, LOW);
+    publishAlarm("BUZZER_TEST", "INFO", "Buzzer test finished — listen for tone");
+    publishTelemetry(true);
+    return;
+  }
 
   if (act == "SET_MODE_MANUAL") {
     operatingMode = MODE_MANUAL;
@@ -894,7 +1027,7 @@ void publishTelemetry(bool force) {
   }
 
   {
-    StaticJsonDocument<384> doc;
+    StaticJsonDocument<512> doc;
     doc["condition"] = conditionToString(condition);
     doc["gasLeak"] = gasLeakActive || condition == COND_GAS_LEAK;
     doc["smokeHigh"] = smokeHigh;
@@ -903,10 +1036,18 @@ void publishTelemetry(bool force) {
     doc["warning"] = warningActive;
     doc["emergency"] = emergencyLatched;
     doc["sensorFault"] = sensorFault;
+    doc["mq2Valid"] = mq2Valid;
+    doc["mq6Valid"] = mq6Valid;
+    doc["buzzerOk"] = buzzerHardwareOk;
     doc["warmup"] = inWarmup();
     doc["mode"] = modeToString(operatingMode);
     doc["servo"] = servoToString(servoPosition);
     doc["publishMs"] = PUBLISH_INTERVAL_MS;
+    doc["mq2Warn"] = thrMq2Warn;
+    doc["mq2Alarm"] = thrMq2Alarm;
+    doc["mq6Warn"] = thrMq6Warn;
+    doc["mq6Alarm"] = thrMq6Alarm;
+    doc["buzzerHz"] = buzzerToneHz;
     doc["ts"] = ts;
     publishJson(TOPIC_STATUS, doc, true);
   }
@@ -953,7 +1094,12 @@ void publishDeviceHeartbeat() {
   doc["rssi"] = WiFi.RSSI();
   doc["uptimeSec"] = (millis() - bootMs) / 1000UL;
   doc["warmup"] = inWarmup();
-  doc["firmware"] = "1.4.1-warmup10";
+  doc["firmware"] = "1.5.0-calibrate";
+  doc["mq2Warn"] = thrMq2Warn;
+  doc["mq2Alarm"] = thrMq2Alarm;
+  doc["mq6Warn"] = thrMq6Warn;
+  doc["mq6Alarm"] = thrMq6Alarm;
+  doc["buzzerHz"] = buzzerToneHz;
   doc["ts"] = millis() / 1000UL;
   publishJson(TOPIC_DEVICE, doc, true);
 }

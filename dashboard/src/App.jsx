@@ -151,7 +151,7 @@ export default function App() {
         {page === 'alarms' && <AlarmPanel state={state} alarms={alarms} />}
         {page === 'record' && <RecordPanel commands={commands} alarms={alarms} />}
         {page === 'device' && (
-          <DevicePanel state={state} socketConnected={connected} />
+          <DevicePanel state={state} socketConnected={connected} sendCommand={sendCommand} />
         )}
       </main>
 
