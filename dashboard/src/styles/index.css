@@ -701,11 +701,130 @@ td.mono { font-family: var(--mono); }
   display: inline-flex;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   font-weight: 600;
 }
 .pill.ok { background: rgba(34, 197, 94, 0.15); color: #15803d; }
+.pill.warn { background: rgba(245, 158, 11, 0.16); color: #b45309; }
 .pill.bad { background: rgba(239, 68, 68, 0.12); color: #b91c1c; }
+
+.record-panel {
+  max-width: 560px;
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+}
+
+.record-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.record-tab {
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.record-tab.on {
+  background: #fff;
+  color: #1d4ed8;
+  box-shadow: 0 1px 4px rgba(30, 58, 95, 0.1);
+}
+
+.record-count {
+  min-width: 18px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.12);
+  font-size: 0.68rem;
+  font-family: var(--mono);
+}
+
+.record-list {
+  display: grid;
+  gap: 8px;
+  min-height: 220px;
+}
+
+.record-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--line);
+}
+
+.record-card.alarm.bad {
+  border-color: rgba(239, 68, 68, 0.28);
+  background: rgba(254, 226, 226, 0.45);
+}
+
+.record-card.alarm.warn {
+  border-color: rgba(245, 158, 11, 0.28);
+  background: rgba(254, 243, 199, 0.4);
+}
+
+.record-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.record-action {
+  font-size: 0.88rem;
+  letter-spacing: -0.01em;
+}
+
+.record-meta {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  color: var(--ink-soft);
+}
+
+.record-reason {
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.record-empty {
+  margin: auto;
+  color: var(--ink-soft);
+  font-size: 0.88rem;
+  padding: 40px 0;
+  text-align: center;
+}
+
+.record-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.record-page-label {
+  font-size: 0.78rem;
+  font-family: var(--mono);
+  color: var(--ink-soft);
+}
 
 .servo-labels {
   display: flex;
@@ -957,4 +1076,5 @@ td.mono { font-family: var(--mono); }
   .cc-sensors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cc-actions { gap: 5px; }
   .btn-sm { padding: 9px 4px; font-size: 0.75rem; }
+  .record-panel { max-width: none; }
 }
